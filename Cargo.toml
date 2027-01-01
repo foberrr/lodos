@@ -1,0 +1,59 @@
+[package]
+name = "lodos"
+version = "0.6.0"
+license = "GPL-3.0-only"
+edition = "2021"
+description = "Hafif, yerel bir müzik istemcisi (Spotify Web API + Soloist)"
+
+[dependencies]
+slint = { version = "1.19", default-features = false, features = ["compat-1-2", "std", "backend-winit", "renderer-software", "raw-window-handle-06"] }
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "json"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
+cosmic-text = "0.19"
+getrandom = "0.3"
+webbrowser = "1"
+arboard = { version = "3", default-features = false }
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+cpal = "0.18"
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Registry", "Win32_System_SystemInformation", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[features]
+# Yalnızca testte: sahte Spotify sunucusuna bağlanmayı açar
+testapi = []
+
+[build-dependencies]
+slint-build = "1.19"
+
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Çizim ve görsel işleri boyuta değil hıza göre derlenir
+[profile.release.package.lodos]
+opt-level = 3
+[profile.release.package.swash]
+opt-level = 3
+[profile.release.package.zeno]
+opt-level = 3
+[profile.release.package.i-slint-core]
+opt-level = 3
+[profile.release.package.i-slint-renderer-software]
+opt-level = 3
+
+# Yalnızca deneme için: daha çabuk derlenir
+[profile.hizli]
+inherits = "release"
+opt-level = 2
+lto = false
+codegen-units = 16

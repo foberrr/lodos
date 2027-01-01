@@ -1,0 +1,2053 @@
+import { ListView, AboutSlint, ScrollView } from "std-widgets.slint";
+import "fonts/DMSans.ttf";
+import "fonts/Bangers.ttf";
+// Aynı yazı, küçük i noktalı İ olur: Türkçe arayüz metinleri için
+import "fonts/LodosFirtina.ttf";
+
+export struct Track { uri: string, title: string, artist: string, meta: string, cover: string, time: string, artist-id: string, artist-name: string, album-id: string }
+export struct Tile { id: string, uri: string, name: string, count: string, cover: string, pinned: bool, own: bool, kind: int }
+export struct LyricLine { text: string, start: int }
+
+export enum Tab { home, search, liked, recent, list, artist, lyrics, settings }
+export enum Engine { missing, needs-key, starting, needs-pairing, ready, expired, failed }
+
+export global Theme {
+    out property <color> bg: #17131d;
+    in property <color> glass: #140f1aa8;
+    // Gizli çizgi roman teması açık mı
+    in property <bool> comic;
+    out property <color> panel: #221b2b;
+    out property <color> field: #ffffff1c;
+    out property <color> hover: #ffffff12;
+    out property <color> line: #ffffff22;
+    out property <color> text: #f8f3ec;
+    out property <color> soft: #ffffffa3;
+    // Çalan şarkının kapağından gelir
+    in property <color> accent: #ffb27d;
+    out property <color> on-accent: #1c1018;
+}
+
+export global Art {
+    // tick arttıkça ekrandaki satırlar görseli yeniden ister
+    in property <int> tick;
+    pure callback get(string, int, int) -> image;
+    // Çizgi roman kâğıdı: tür, en, boy
+    pure callback sheet(int, length, length) -> image;
+}
+
+export global Ctl {
+    callback play(int);
+    callback queue(string);
+    callback toggle();
+    callback next();
+    callback prev();
+    callback seek(float);
+    callback volume(float);
+    callback shuffle();
+    callback repeat();
+    callback like();
+    callback search(string);
+    callback more();
+    callback open-list(Tile);
+    callback mix();
+    callback back();
+    callback pin(string);
+    callback filter(string);
+    callback sort();
+    callback scene();
+    callback pick-scene(int);
+    callback chat();
+    callback follow();
+    callback found(int);
+    callback set-chorus(bool);
+    callback set-tray(bool);
+    callback menu(Track, length, length);
+    callback add-to(string, string);
+    callback new-list(string, string);
+    callback remove(string);
+    callback card();
+    callback panel(bool);
+    callback play-queue(int);
+    callback mini(bool);
+    callback minimize();
+    callback maximize();
+    callback close();
+    callback play-home(bool, int);
+    callback find(string);
+    callback seek-ms(int);
+    callback skip(int);
+    callback nudge(int);
+    callback aura(bool);
+    callback gentle(bool);
+    callback open-tab(Tab);
+    callback login(string);
+    callback logout();
+    callback link(string);
+    callback copy-redirect();
+    callback install-engine();
+    callback save-key(string);
+    callback start-engine();
+}
+
+component Icon inherits Image {
+    width: 20px;
+    height: 20px;
+    colorize: Theme.text;
+}
+
+component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <color> tint: Theme.text;
+    in property <length> glyph: 20px;
+    in property <string> label;
+    callback clicked <=> t.clicked;
+    width: 38px;
+    height: 38px;
+    border-radius: 19px;
+    background: t.pressed ? #ffffff2e : t.has-hover ? #ffffff1c : transparent;
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; }
+    animate background { duration: 140ms; }
+    ic := Icon {
+        source: root.icon; colorize: root.tint; height: self.width;
+        width: t.pressed ? root.glyph * 0.8 : t.has-hover ? root.glyph * 1.1 : root.glyph;
+        animate width { duration: 260ms; easing: ease-out-back; }
+        animate colorize { duration: 200ms; }
+    }
+}
+
+component Button inherits Rectangle {
+    in property <string> text;
+    in property <bool> main: true;
+    in property <bool> enabled: true;
+    callback clicked <=> t.clicked;
+    height: 40px;
+    min-width: l.preferred-width + 36px;
+    horizontal-stretch: 0;
+    border-radius: 20px;
+    opacity: root.enabled ? 1 : 0.45;
+    animate background { duration: 140ms; }
+    background: root.main ? (t.has-hover ? Theme.accent.brighter(12%) : Theme.accent) : (t.has-hover ? #ffffff24 : #ffffff14);
+    accessible-role: button;
+    accessible-label: root.text;
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { enabled: root.enabled; mouse-cursor: pointer; }
+    l := Text { text: root.text; color: root.main ? Theme.on-accent : Theme.text; font-size: 14px; font-weight: 600; }
+}
+
+component Field inherits Rectangle {
+    in property <string> hint;
+    in property <bool> secret;
+    in property <bool> glass;
+    in-out property <string> text <=> i.text;
+    callback accepted(string);
+    callback edited(string);
+    public function grab() { i.focus(); i.select-all(); }
+    height: 44px;
+    border-radius: 14px;
+    background: Theme.field;
+    border-width: i.has-focus ? 1.5px : 0px;
+    border-color: Theme.accent;
+    TouchArea { mouse-cursor: MouseCursor.text; clicked => { i.focus(); } }
+    if root.glass: Icon { x: 15px; source: @image-url("icons/search.svg"); colorize: Theme.soft; }
+    Text {
+        x: i.x; width: i.width;
+        visible: i.text == "";
+        text: root.hint; color: Theme.soft; font-size: 15px; overflow: elide;
+    }
+    i := TextInput {
+        x: root.glass ? 46px : 16px;
+        width: root.width - self.x - 16px;
+        height: 24px;
+        vertical-alignment: center;
+        single-line: true;
+        font-size: 15px;
+        color: Theme.text;
+        selection-background-color: Theme.accent;
+        selection-foreground-color: Theme.on-accent;
+        input-type: root.secret ? InputType.password : InputType.text;
+        accessible-label: root.hint;
+        accepted => { root.accepted(self.text); }
+        edited => { root.edited(self.text); }
+    }
+}
+
+component TrackRow inherits Rectangle {
+    in property <Track> track;
+    in property <int> no;
+    in property <bool> on;
+    in property <bool> fresh;
+    callback play();
+    property <bool> over: t.has-hover || m.has-hover;
+    // Sayfa açılınca satırlar sırayla kayarak gelir; kaydırırken beklemez
+    property <float> shown: 0;
+    init => { root.shown = 1; }
+    animate shown { duration: root.fresh ? 340ms : 1ms; delay: root.fresh ? min(root.no, 14) * 30ms : 0ms; easing: ease-out; }
+    height: 56px;
+    accessible-role: list-item;
+    accessible-label: root.track.title + ", " + root.track.artist;
+    accessible-action-default => { root.play(); }
+    Rectangle {
+        x: (1 - root.shown) * 46px;
+        opacity: root.shown;
+        border-radius: 10px;
+        background: root.over ? #ffffff18 : root.on ? #ffffff0d : transparent;
+        animate background { duration: 130ms; }
+        t := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.play(); }
+            pointer-event(e) => {
+                if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) { Ctl.menu(root.track, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+            }
+        }
+        if !root.over && !root.on: Text { x: 0; width: 40px; horizontal-alignment: center; text: root.no; font-size: 14px; color: Theme.soft; }
+        if root.over || root.on: Icon {
+            x: 11px; width: 18px; height: 18px;
+            source: root.on && !root.over ? @image-url("icons/wave.svg") : @image-url("icons/play.svg");
+            colorize: root.on ? Theme.accent : Theme.text;
+        }
+        Rectangle {
+            x: root.over ? 48px : 44px; width: 42px; height: 42px; border-radius: 7px; background: Theme.field;
+            animate x { duration: 180ms; easing: ease-out; }
+            Image { width: 42px; height: 42px; source: Art.get(root.track.cover, 42, Art.tick); }
+        }
+        property <length> mid: root.width - 100px - 122px;
+        property <length> name-w: root.width > 560px ? self.mid * 0.60 : self.mid;
+        Text { x: 102px; y: 8px; width: parent.name-w - 16px; text: root.track.title; font-size: 15px; font-weight: 600; overflow: elide; color: root.on ? Theme.accent : Theme.text; }
+        Text { x: 102px; y: 29px; width: parent.name-w - 16px; text: root.track.artist; font-size: 13px; color: Theme.soft; overflow: elide; }
+        if root.width > 560px: Text { x: 100px + parent.name-w; width: parent.mid * 0.40; text: root.track.meta; font-size: 13px; color: Theme.soft; overflow: elide; }
+        m := TouchArea {
+            x: root.width - 108px; width: 38px; height: 38px;
+            mouse-cursor: pointer;
+            clicked => { Ctl.menu(root.track, self.absolute-position.x, self.absolute-position.y + 40px); }
+            accessible-role: button;
+            accessible-label: "Şarkı seçenekleri";
+            accessible-action-default => { Ctl.menu(root.track, self.absolute-position.x, self.absolute-position.y + 40px); }
+            Rectangle {
+                border-radius: 19px;
+                background: m.has-hover ? #ffffff24 : transparent;
+                visible: root.over;
+                Icon { source: @image-url("icons/more.svg"); }
+            }
+        }
+        Text { x: root.width - 66px; width: 54px; horizontal-alignment: right; text: root.track.time; font-size: 13px; color: Theme.soft; }
+    }
+}
+
+component NavRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> on;
+    callback clicked <=> t.clicked;
+    height: 42px;
+    border-radius: 12px;
+    background: t.has-hover && !root.on ? Theme.hover : transparent;
+    animate background { duration: 150ms; }
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; }
+    Icon { x: root.on ? 16px : 13px; animate x { duration: 260ms; easing: ease-out-back; } source: root.icon; colorize: root.on ? Theme.accent : Theme.soft; }
+    Text { x: root.on ? 50px : 46px; animate x { duration: 260ms; easing: ease-out-back; } text: root.text; font-size: 15px; font-weight: 600; color: root.on || t.has-hover ? Theme.text : Theme.soft; }
+}
+
+component ListRow inherits Rectangle {
+    in property <Tile> tile;
+    in property <bool> on;
+    height: 56px;
+    border-radius: 12px;
+    background: root.on ? Theme.line : t.has-hover || p.has-hover ? Theme.hover : transparent;
+    animate background { duration: 150ms; }
+    accessible-role: button;
+    accessible-label: root.tile.name;
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; clicked => { Ctl.open-list(root.tile); } }
+    Rectangle {
+        x: 7px; width: 42px; height: 42px; border-radius: root.tile.kind == 1 ? 21px : 8px; background: Theme.line;
+        Icon { source: @image-url("icons/wave.svg"); colorize: Theme.soft; }
+        Image { width: 42px; height: 42px; source: Art.get(root.tile.cover, root.tile.kind == 1 ? -42 : 42, Art.tick); }
+    }
+    Text { x: 60px; y: 9px; width: root.width - 96px; text: root.tile.name; font-family: Theme.comic ? "Bangers" : "DM Sans"; font-size: 14px; font-weight: 600; color: root.on ? Theme.accent : Theme.text; overflow: elide; }
+    Text { x: 60px; y: 30px; width: root.width - 96px; text: root.tile.count; font-size: 12px; color: Theme.soft; overflow: elide; }
+    p := TouchArea {
+        visible: root.tile.kind == 0;
+        x: root.width - 38px; width: 32px; height: 32px;
+        mouse-cursor: pointer;
+        clicked => { Ctl.pin(root.tile.id); }
+        accessible-role: button;
+        accessible-label: root.tile.pinned ? "Sabitlemeyi kaldır" : "Üste sabitle";
+        accessible-action-default => { Ctl.pin(root.tile.id); }
+        Icon {
+            visible: root.tile.pinned || t.has-hover || p.has-hover;
+            source: @image-url("icons/pin.svg"); height: self.width;
+            width: p.has-hover ? 20px : 16px;
+            animate width { duration: 200ms; easing: ease-out-back; }
+            colorize: root.tile.pinned ? Theme.accent : p.has-hover ? Theme.text : Theme.soft;
+        }
+    }
+}
+
+component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> on;
+    callback clicked <=> t.clicked;
+    width: l.preferred-width + 26px; height: 32px; border-radius: 16px;
+    background: root.on ? Theme.accent : t.has-hover ? #ffffff30 : #ffffff1a;
+    animate background { duration: 180ms; }
+    accessible-role: tab; accessible-label: root.text; accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; }
+    l := Text { text: root.text; font-size: 13px; font-weight: 600; color: root.on ? Theme.on-accent : Theme.text; animate color { duration: 180ms; } }
+}
+
+component Library inherits Rectangle {
+    in property <Tab> tab;
+    in property <[Tile]> tiles;
+    in property <string> list-id;
+    in property <bool> loading;
+    in property <string> error;
+    in property <[Tile]> artists;
+    in property <string> artist-id;
+    in property <bool> locked;
+    callback relogin();
+    property <bool> show-artists;
+    width: 252px;
+    border-radius: 20px;
+    background: Theme.glass;
+    if Theme.comic: Image { width: 100%; height: 100%; source: Art.sheet(5, root.width, root.height); }
+    // Seçili sekmenin zemini, sekmeler arasında kayar
+    property <int> spot: root.tab == Tab.home ? 0 : root.tab == Tab.search ? 1 : root.tab == Tab.liked ? 2 : root.tab == Tab.recent ? 3 : root.tab == Tab.lyrics ? 4 : -1;
+    Rectangle {
+        x: 12px; width: parent.width - 24px; height: 42px; border-radius: 12px; background: Theme.line;
+        y: root.tab == Tab.settings ? root.height - 54px : 12px + max(root.spot, 0) * 45px;
+        opacity: root.spot >= 0 || root.tab == Tab.settings ? 1 : 0;
+        animate y { duration: 320ms; easing: cubic-bezier(0.3, 1.3, 0.5, 1); }
+        animate opacity { duration: 180ms; }
+    }
+    VerticalLayout {
+        padding: 12px;
+        spacing: 3px;
+        NavRow { text: "Ana sayfa"; icon: @image-url("icons/home.svg"); on: root.tab == Tab.home; clicked => { Ctl.open-tab(Tab.home); } }
+        NavRow { text: "Ara"; icon: @image-url("icons/search.svg"); on: root.tab == Tab.search; clicked => { Ctl.open-tab(Tab.search); } }
+        NavRow { text: "Beğendiklerim"; icon: @image-url("icons/heart.svg"); on: root.tab == Tab.liked; clicked => { Ctl.open-tab(Tab.liked); } }
+        NavRow { text: "Son dinlenenler"; icon: @image-url("icons/clock.svg"); on: root.tab == Tab.recent; clicked => { Ctl.open-tab(Tab.recent); } }
+        NavRow { text: "Sözler"; icon: @image-url("icons/lyrics.svg"); on: root.tab == Tab.lyrics; clicked => { Ctl.open-tab(Tab.lyrics); } }
+        Rectangle { height: 10px; }
+        HorizontalLayout {
+            height: 36px; spacing: 6px; alignment: start; padding-left: 4px;
+            Chip { text: "Listelerim"; on: !root.show-artists; clicked => { root.show-artists = false; } }
+            Chip { text: "Sanatçılar"; on: root.show-artists; clicked => { root.show-artists = true; } }
+        }
+        Rectangle { height: 3px; }
+        Rectangle {
+            vertical-stretch: 1;
+            if root.show-artists: VerticalLayout {
+                spacing: 8px;
+                if root.locked: Text { text: "Takip ettiğin sanatçılar için Spotify bir kez daha izin istiyor."; font-size: 13px; color: Theme.soft; wrap: word-wrap; }
+                if root.locked: HorizontalLayout { alignment: start; Button { height: 36px; text: "Tekrar giriş yap"; clicked => { root.relogin(); } } }
+                if root.artists.length > 0: ListView {
+                    vertical-stretch: 1;
+                    for t in root.artists: ListRow { tile: t; on: root.tab == Tab.artist && t.id == root.artist-id; }
+                }
+                if root.artists.length == 0 && !root.locked: Text { text: "Takip ettiğin sanatçılar burada görünecek."; font-size: 13px; color: Theme.soft; wrap: word-wrap; vertical-alignment: top; }
+            }
+            if !root.show-artists && root.tiles.length > 0: ListView {
+                for t in root.tiles: ListRow { tile: t; on: root.tab == Tab.list && t.id == root.list-id; }
+            }
+            if !root.show-artists && root.tiles.length == 0: Text {
+                x: 12px; y: 6px; width: parent.width - 24px; wrap: word-wrap; font-size: 13px; color: Theme.soft;
+                text: root.loading ? "Yükleniyor…" : root.error;
+            }
+        }
+        NavRow { text: "Ayarlar"; icon: @image-url("icons/gear.svg"); on: root.tab == Tab.settings; clicked => { Ctl.open-tab(Tab.settings); } }
+    }
+}
+
+component Empty inherits VerticalLayout {
+    in property <string> text;
+    in property <bool> busy;
+    alignment: center;
+    spacing: 14px;
+    HorizontalLayout { alignment: center; Icon { source: @image-url("icons/wave.svg"); width: 40px; height: 40px; colorize: #ffffff50; } }
+    Text { text: root.busy ? "Yükleniyor…" : root.text; font-size: 15px; color: Theme.soft; horizontal-alignment: center; wrap: word-wrap; }
+}
+
+component Slider inherits Rectangle {
+    in property <float> value;
+    callback released(float);
+    property <float> shown: t.pressed ? clamp(t.mouse-x / root.width, 0, 1) : root.value;
+    height: 24px;
+    accessible-role: slider;
+    accessible-label: "Ses";
+    accessible-value: round(root.value * 100);
+    accessible-value-minimum: 0;
+    accessible-value-maximum: 100;
+    accessible-value-step: 5;
+    accessible-action-increment => { root.released(min(1, root.value + 0.05)); }
+    accessible-action-decrement => { root.released(max(0, root.value - 0.05)); }
+    Rectangle { height: 4px; border-radius: 2px; background: #ffffff33; }
+    Rectangle { x: 0; height: 4px; border-radius: 2px; background: Theme.text; width: root.width * root.shown; }
+    Rectangle { visible: t.has-hover; x: root.width * root.shown - 6px; width: 12px; height: 12px; border-radius: 6px; background: Theme.text; }
+    t := TouchArea {
+        mouse-cursor: pointer;
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) { root.released(clamp(self.mouse-x / root.width, 0, 1)); }
+        }
+        scroll-event(e) => {
+            root.released(clamp(root.value + (e.delta-y > 0 ? 0.05 : -0.05), 0, 1));
+            return accept;
+        }
+    }
+}
+
+component AuraButton inherits Rectangle {
+    callback clicked <=> t.clicked;
+    width: 104px;
+    height: 38px;
+    border-radius: 19px;
+    background: @linear-gradient(100deg, #ffb27d 0%, #ff7f9f 48%, Theme.accent 100%);
+    accessible-role: button;
+    accessible-label: "Aura Mode";
+    accessible-action-default => { t.clicked(); }
+    Rectangle { border-radius: 19px; background: t.has-hover ? #ffffff38 : transparent; }
+    Icon { x: 13px; source: @image-url("icons/aura.svg"); width: 19px; height: 19px; colorize: Theme.on-accent; }
+    Text { x: 38px; text: "Aura"; font-size: 15px; font-weight: 700; color: Theme.on-accent; }
+    t := TouchArea { mouse-cursor: pointer; }
+}
+
+component QuickTile inherits Rectangle {
+    in property <Tile> tile;
+    border-radius: 14px;
+    background: t.has-hover ? #ffffff26 : #ffffff14;
+    accessible-role: button;
+    accessible-label: root.tile.name;
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; clicked => { Ctl.open-list(root.tile); } }
+    Rectangle {
+        x: 8px; width: 48px; height: 48px; border-radius: 9px;
+        background: root.tile.id == "liked" ? @linear-gradient(140deg, #ff8f7a 0%, #b0568f 55%, #4a3a86 100%) : #ffffff1a;
+        Icon { source: root.tile.id == "liked" ? @image-url("icons/heartf.svg") : @image-url("icons/wave.svg"); colorize: #ffffffd0; }
+        Image { width: 48px; height: 48px; source: Art.get(root.tile.cover, 48, Art.tick); }
+    }
+    Text { x: 68px; width: root.width - 80px; text: root.tile.name; font-size: 15px; font-weight: 600; color: Theme.text; overflow: elide; }
+}
+
+component SongCard inherits Rectangle {
+    in property <Track> track;
+    in property <bool> on;
+    callback clicked <=> t.clicked;
+    width: 152px;
+    accessible-role: button;
+    accessible-label: root.track.title + ", " + root.track.artist;
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; }
+    Rectangle {
+        y: t.has-hover ? 0px : 5px; height: 152px; border-radius: 16px; background: #ffffff14;
+        animate y { duration: 160ms; easing: ease-out; }
+        Icon { source: @image-url("icons/wave.svg"); colorize: #ffffff50; width: 40px; height: 40px; }
+        Image { width: 152px; height: 152px; source: Art.get(root.track.cover, 152, Art.tick); }
+        Rectangle {
+            visible: t.has-hover;
+            x: 100px; y: 100px; width: 42px; height: 42px; border-radius: 21px; background: Theme.accent;
+            Icon { source: @image-url("icons/play.svg"); width: 23px; height: 23px; colorize: Theme.on-accent; }
+        }
+    }
+    Text { x: 2px; y: 164px; width: root.width - 4px; text: root.track.title; font-size: 14px; font-weight: 600; color: root.on ? Theme.accent : Theme.text; overflow: elide; }
+    Text { x: 2px; y: 184px; width: root.width - 4px; text: root.track.artist; font-size: 12px; color: Theme.soft; overflow: elide; }
+}
+
+component RankRow inherits Rectangle {
+    in property <Track> track;
+    in property <int> no;
+    in property <bool> on;
+    callback clicked <=> t.clicked;
+    border-radius: 12px;
+    background: t.has-hover ? #ffffff18 : transparent;
+    accessible-role: button;
+    accessible-label: root.no + ", " + root.track.title;
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; }
+    Text { x: 4px; width: 44px; horizontal-alignment: center; text: root.no; font-size: 26px; font-weight: 800; color: Theme.accent; opacity: 1 - (root.no - 1) * 0.06; }
+    Rectangle {
+        x: 54px; width: 44px; height: 44px; border-radius: 8px; background: #ffffff14;
+        Image { width: 44px; height: 44px; source: Art.get(root.track.cover, 44, Art.tick); }
+    }
+    Text { x: 110px; y: 9px; width: root.width - 170px; text: root.track.title; font-size: 15px; font-weight: 600; color: root.on ? Theme.accent : Theme.text; overflow: elide; }
+    Text { x: 110px; y: 30px; width: root.width - 170px; text: root.track.artist; font-size: 13px; color: Theme.soft; overflow: elide; }
+    Text { x: root.width - 60px; width: 48px; horizontal-alignment: right; text: root.track.time; font-size: 13px; color: Theme.soft; }
+}
+
+component ArtistDot inherits Rectangle {
+    in property <Tile> who;
+    width: 112px;
+    accessible-role: button;
+    accessible-label: root.who.name;
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; clicked => { Ctl.open-list(root.who); } }
+    Rectangle {
+        y: 0; width: 112px; height: 112px; border-radius: 56px; background: #ffffff14;
+        border-width: t.has-hover ? 3px : 0px; border-color: Theme.accent;
+        Image { width: 104px; height: 104px; source: Art.get(root.who.cover, -104, Art.tick); }
+    }
+    Text { y: 122px; width: 112px; horizontal-alignment: center; text: root.who.name; font-size: 13px; font-weight: 600; color: Theme.text; overflow: elide; }
+}
+
+component Heading inherits Text {
+    font-size: 21px;
+    font-weight: 700;
+    color: Theme.text;
+    height: 34px;
+    vertical-alignment: center;
+}
+
+component HomeView inherits Rectangle {
+    in property <string> hello;
+    in property <[Tile]> quick;
+    in property <[Track]> recent;
+    in property <[Track]> top;
+    in property <[Tile]> artists;
+    in property <string> current;
+    in property <bool> locked;
+    in property <color> tone;
+    callback relogin();
+    property <float> shown: 0;
+    init => { root.shown = 1; }
+    animate shown { duration: 520ms; easing: ease-out; }
+    border-radius: 20px;
+    background: @linear-gradient(180deg, root.tone.with-alpha(70%) 0%, #140f1a96 52%, #140f1a96 100%);
+    ScrollView {
+        x: 8px; y: 8px; width: parent.width - 14px; height: parent.height - 16px;
+        VerticalLayout {
+            padding: 18px;
+            padding-right: 22px;
+            spacing: 14px;
+            alignment: start;
+            Text { opacity: root.shown; text: root.hello; font-size: 38px; font-weight: 700; color: Theme.text; overflow: elide; }
+            qs := Rectangle {
+                property <length> w: (self.width - 24px) / 3;
+                height: root.quick.length > 3 ? 140px : root.quick.length > 0 ? 64px : 0px;
+                for q[i] in root.quick: QuickTile { x: mod(i, 3) * (qs.w + 12px); y: floor(i / 3) * 76px; width: qs.w; height: 64px; tile: q; }
+            }
+            if root.recent.length > 0: Heading { text: "Kaldığın yerden"; }
+            if root.recent.length > 0: rs := Rectangle {
+                height: 206px;
+                for t[i] in root.recent: SongCard {
+                    x: i * 170px + (1 - root.shown) * (60px + i * 46px); y: 0; height: 206px; opacity: root.shown;
+                    visible: self.x + 152px <= rs.width;
+                    track: t; on: t.uri == root.current; clicked => { Ctl.play-home(false, i); }
+                }
+            }
+            if root.top.length > 0: Heading { text: "Bu ay en çok dinlediklerin"; }
+            if root.top.length > 0: ts := Rectangle {
+                property <int> half: ceil(root.top.length / 2);
+                property <length> w: (self.width - 16px) / 2;
+                height: self.half * 60px;
+                for t[i] in root.top: RankRow {
+                    x: i < ts.half ? 0px : ts.w + 16px; y: mod(i, ts.half) * (60px + (1 - root.shown) * 26px); opacity: root.shown; width: ts.w; height: 56px;
+                    track: t; no: i + 1; on: t.uri == root.current; clicked => { Ctl.play-home(true, i); }
+                }
+            }
+            if root.artists.length > 0: Heading { text: "En çok dinlediğin sanatçılar"; }
+            if root.artists.length > 0: ars := Rectangle {
+                height: 146px;
+                for a[i] in root.artists: ArtistDot { x: i * 132px; y: 0; height: 146px; visible: self.x + 112px <= ars.width; who: a; }
+            }
+            if root.locked: Rectangle {
+                height: 84px; border-radius: 16px; background: #ffffff14;
+                Text { x: 20px; y: 18px; text: "En çok dinlediklerin burada görünsün mü?"; font-size: 16px; font-weight: 600; color: Theme.text; }
+                Text { x: 20px; y: 44px; width: parent.width - 260px; text: "Spotify bunun için bir kez daha izin istiyor."; font-size: 13px; color: Theme.soft; overflow: elide; }
+                Button { x: parent.width - self.width - 20px; width: self.min-width; text: "Tekrar giriş yap"; clicked => { root.relogin(); } }
+            }
+        }
+    }
+}
+
+component MiniLyrics inherits Rectangle {
+    in property <[LyricLine]> lines;
+    in property <int> active;
+    clip: true;
+    accessible-role: button;
+    accessible-label: "Sözleri aç";
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; clicked => { Ctl.open-tab(Tab.lyrics); } }
+    for l[i] in root.lines: row := Rectangle {
+        // Önceki satır yukarı kayar, sıradaki aşağıdan yerine geçer
+        property <int> d: i - root.active;
+        x: 0; width: root.width; height: 46px;
+        y: self.d < 0 ? -44px : self.d == 0 ? 12px : self.d == 1 ? 52px : 104px;
+        animate y { duration: 380ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+        if abs(row.d) <= 2: Text {
+            width: parent.width; height: 46px;
+            text: l.text;
+            font-size: row.d == 0 ? 17px : 13px;
+            font-weight: row.d == 0 ? 700 : 600;
+            color: row.d == 0 ? (t.has-hover ? Theme.accent : Theme.text) : #ffffff6b;
+            animate color { duration: 300ms; }
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            wrap: row.d == 0 ? word-wrap : no-wrap;
+            overflow: elide;
+        }
+    }
+}
+
+component PlayerBar inherits Rectangle {
+    in property <string> uri;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> cover;
+    in property <bool> playing;
+    in property <bool> liked;
+    in property <bool> shuffle;
+    in property <int> repeat;
+    in property <float> progress;
+    in property <float> duration;
+    in property <float> volume;
+    in property <string> note;
+    in property <image> wave-moving;
+    in property <image> wave-calm;
+    in property <color> tone;
+    in property <bool> lyrics-on;
+    in property <bool> panel-on;
+    in property <[LyricLine]> lines;
+    in property <int> active;
+    in property <bool> synced;
+    pure function clock(s: float) -> string {
+        floor(s / 60) + ":" + (mod(floor(s), 60) < 10 ? "0" : "") + mod(floor(s), 60)
+    }
+    property <float> shown: seek.pressed ? clamp(seek.mouse-x / seek.width, 0, 1) : root.progress;
+    property <length> side: max(240px, (root.width - 520px) / 2);
+
+    height: 98px;
+    border-radius: 20px;
+    background: Theme.comic ? transparent : @linear-gradient(90deg, root.tone.with-alpha(85%) 0%, #140f1ab0 60%, #140f1ab0 100%);
+    if Theme.comic: Image { width: 100%; height: 100%; source: Art.sheet(5, root.width, root.height); }
+
+    Rectangle {
+        x: 14px; width: 68px; height: 68px; border-radius: 12px; background: #ffffff14;
+        Icon { source: @image-url("icons/wave.svg"); colorize: #ffffff50; width: 30px; height: 30px; }
+        Image { width: 68px; height: 68px; source: Art.get(root.cover, 68, Art.tick); }
+        Rectangle {
+            border-radius: 12px; background: #000000;
+            opacity: ct.has-hover ? 0.45 : 0;
+            animate opacity { duration: 160ms; }
+        }
+        Icon {
+            source: root.panel-on ? @image-url("icons/close.svg") : @image-url("icons/list.svg");
+            opacity: ct.has-hover ? 1 : 0; height: self.width;
+            width: ct.has-hover ? 26px : 14px;
+            animate opacity, width { duration: 200ms; easing: ease-out-back; }
+        }
+        ct := TouchArea { mouse-cursor: pointer; clicked => { Ctl.panel(!root.panel-on); } }
+        accessible-role: button;
+        accessible-label: "Şarkı panelini aç";
+        accessible-action-default => { Ctl.panel(!root.panel-on); }
+    }
+    names := VerticalLayout {
+        x: 96px; width: min(self.preferred-width, root.side - 150px); alignment: center; spacing: 3px;
+        Text { text: root.uri == "" ? "Bir şey çalmıyor" : root.title; font-size: 16px; font-weight: 700; color: Theme.text; overflow: elide; }
+        Text { text: root.uri == "" ? "Bir şarkı seç" : root.artist; font-size: 13px; color: #ffffffbd; overflow: elide; }
+        if root.note != "": nt := TouchArea {
+            mouse-cursor: pointer;
+            height: 18px;
+            min-width: nx.preferred-width;
+            clicked => { Ctl.open-tab(Tab.settings); }
+            nx := Text { x: 0; width: parent.width; text: root.note; font-size: 12px; font-weight: 600; color: Theme.accent; overflow: elide; }
+        }
+    }
+    IconButton {
+        x: names.x + names.width + 10px;
+        visible: root.uri != "";
+        label: root.liked ? "Beğenmekten vazgeç" : "Beğen";
+        icon: root.liked ? @image-url("icons/heartf.svg") : @image-url("icons/heart.svg");
+        tint: root.liked ? Theme.accent : Theme.text;
+        glyph: root.liked ? 23px : 20px;
+        animate glyph { duration: 620ms; easing: ease-out-elastic; }
+        clicked => { Ctl.like(); }
+    }
+
+    Rectangle {
+        width: 520px;
+        IconButton { x: 126px; y: 11px; label: "Karışık çal"; icon: @image-url("icons/shuffle.svg"); tint: root.shuffle ? Theme.accent : Theme.soft; clicked => { Ctl.shuffle(); } }
+        IconButton { x: 178px; y: 11px; label: "Önceki"; icon: @image-url("icons/prev.svg"); glyph: 24px; clicked => { Ctl.prev(); } }
+        Rectangle {
+            y: 30px - self.height / 2; height: self.width; border-radius: self.width / 2;
+            width: pt.pressed ? 42px : pt.has-hover ? 51px : 46px;
+            animate width { duration: 260ms; easing: ease-out-back; }
+            background: pt.has-hover ? #ffffff : Theme.text;
+            accessible-role: button;
+            accessible-label: root.playing ? "Duraklat" : "Çal";
+            accessible-action-default => { Ctl.toggle(); }
+            pt := TouchArea { mouse-cursor: pointer; clicked => { Ctl.toggle(); } }
+            Icon { source: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg"); width: 24px; height: 24px; colorize: Theme.bg; }
+        }
+        IconButton { x: 304px; y: 11px; label: "Sonraki"; icon: @image-url("icons/next.svg"); glyph: 24px; clicked => { Ctl.next(); } }
+        IconButton {
+            x: 356px; y: 11px; label: "Tekrarla"; icon: @image-url("icons/repeat.svg"); tint: root.repeat > 0 ? Theme.accent : Theme.soft; clicked => { Ctl.repeat(); }
+            if root.repeat == 2: Text { x: 26px; y: 3px; text: "1"; font-size: 10px; font-weight: 700; color: Theme.accent; }
+        }
+        Text { x: 0; y: 66px; width: 42px; horizontal-alignment: right; text: root.clock(root.shown * root.duration); font-size: 12px; color: Theme.soft; }
+        Text { x: 478px; y: 66px; text: root.clock(root.duration); font-size: 12px; color: Theme.soft; }
+        Rectangle {
+            x: 52px; y: 58px; width: 416px; height: 32px;
+            Image { x: 0; width: 416px; height: 32px; source: root.playing ? root.wave-moving : root.wave-calm; colorize: #ffffff36; }
+            Rectangle {
+                x: 0; width: parent.width * root.shown; clip: true;
+                Image { x: 0; width: 416px; height: 32px; source: root.playing ? root.wave-moving : root.wave-calm; colorize: Theme.accent; }
+            }
+            Rectangle { visible: root.uri != ""; x: clamp(parent.width * root.shown - 2px, 0px, parent.width - 4px); width: 4px; height: 20px; border-radius: 2px; background: Theme.text; }
+            seek := TouchArea {
+                enabled: root.uri != "";
+                mouse-cursor: pointer;
+                pointer-event(e) => {
+                    if (e.kind == PointerEventKind.up && e.button == PointerEventButton.left) { Ctl.seek(clamp(self.mouse-x / self.width, 0, 1)); }
+                }
+            }
+            accessible-role: slider;
+            accessible-label: "Şarkı konumu";
+            accessible-value: root.clock(root.progress * root.duration);
+        }
+    }
+
+    property <length> tools: root.side > 520px ? 376px : root.side > 330px ? 332px : root.side > 290px ? 286px : 236px;
+    if root.synced && root.side - root.tools > 200px: MiniLyrics {
+        x: (root.width + 520px) / 2 + 20px;
+        width: root.side - root.tools - 44px;
+        height: root.height;
+        lines: root.lines; active: root.active;
+    }
+    HorizontalLayout {
+        x: root.width - self.width - 16px;
+        width: root.tools - 16px;
+        spacing: 8px;
+        Rectangle { horizontal-stretch: 1; }
+        VerticalLayout { alignment: center; IconButton { label: "Sözler"; icon: @image-url("icons/lyrics.svg"); tint: root.lyrics-on ? Theme.accent : Theme.text; clicked => { Ctl.open-tab(Tab.lyrics); } } }
+        if root.side > 330px: VerticalLayout { alignment: center; IconButton { label: "Mini oynatıcı"; icon: @image-url("icons/mini.svg"); clicked => { Ctl.mini(true); } } }
+        VerticalLayout { alignment: center; AuraButton { clicked => { Ctl.aura(true); } } }
+        if root.side > 290px: VerticalLayout { alignment: center; Icon { source: @image-url("icons/vol.svg"); colorize: Theme.soft; } }
+        VerticalLayout { alignment: center; Slider { width: root.side > 520px ? 116px : root.side > 290px ? 72px : 46px; value: root.volume; released(v) => { Ctl.volume(v); } } }
+    }
+}
+
+component LyricRow inherits Rectangle {
+    in property <LyricLine> line;
+    in property <bool> on;
+    in property <bool> past;
+    in property <bool> synced;
+    in property <length> size;
+    callback placed(length);
+    changed on => { if (self.on) { root.placed(self.y + self.height / 2); } }
+    init => { if (self.on) { root.placed(self.y + self.height / 2); } }
+    preferred-height: l.preferred-height + 18px;
+    horizontal-stretch: 1;
+    border-radius: 12px;
+    background: t.has-hover && root.synced ? #ffffff10 : transparent;
+    accessible-role: list-item;
+    accessible-label: root.line.text;
+    l := Text {
+        x: root.on ? 14px : 4px;
+        width: root.width - 22px;
+        text: root.line.text;
+        font-size: root.size;
+        font-weight: 700;
+        wrap: word-wrap;
+        color: !root.synced ? #ffffffd8 : root.on ? #ffffff : root.past ? #ffffff66 : #ffffff4d;
+        animate color { duration: 320ms; easing: ease-out; }
+        animate x { duration: 420ms; easing: ease-out-back; }
+    }
+    t := TouchArea { enabled: root.synced; mouse-cursor: pointer; clicked => { Ctl.seek-ms(root.line.start); } }
+}
+
+component LyricsView inherits Rectangle {
+    in property <[LyricLine]> lines;
+    in property <int> active;
+    in property <bool> synced;
+    in property <string> state-text;
+    in property <image> cover;
+    in property <string> title;
+    in property <string> artist;
+    in property <bool> has-song;
+    in property <color> tone;
+    in property <int> shift;
+    property <length> target;
+    property <length> manual;
+    border-radius: 20px;
+    clip: true;
+    background: @linear-gradient(150deg, root.tone.with-alpha(62%) 0%, #140f1a5c 60%, #140f1a78 100%);
+    changed active => { root.manual = 0px; }
+
+    left := Rectangle {
+        x: 0; width: root.width > 760px ? 330px : 0px;
+        visible: self.width > 0px;
+        VerticalLayout {
+            x: 30px; width: 280px; alignment: center; spacing: 6px;
+            Rectangle {
+                height: 280px; border-radius: 14px; background: #ffffff14;
+                Icon { source: @image-url("icons/wave.svg"); width: 60px; height: 60px; colorize: #ffffff40; }
+                Image { width: 280px; height: 280px; source: root.cover; }
+            }
+            Rectangle { height: 8px; }
+            Text { text: root.title; font-size: 23px; font-weight: 700; color: Theme.text; wrap: word-wrap; max-height: 62px; overflow: elide; }
+            Text { text: root.artist; font-size: 15px; color: #ffffffc4; overflow: elide; }
+        }
+    }
+    area := Rectangle {
+        x: left.width + 10px; width: root.width - left.width - 34px; y: 0; height: root.height; clip: true;
+        TouchArea {
+            scroll-event(e) => { root.manual = root.manual + e.delta-y; return accept; }
+        }
+        col := VerticalLayout {
+            property <length> rest: root.synced ? root.height * 0.42 - root.target : 40px;
+            x: 0; width: parent.width - 8px;
+            y: clamp(self.rest + root.manual, min(40px, root.height * 0.5 - self.preferred-height), root.height * 0.5);
+            height: self.preferred-height;
+            spacing: 2px;
+            animate y { duration: 520ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+            for l[i] in root.lines: LyricRow {
+                line: l; synced: root.synced; on: root.synced && i == root.active; past: i < root.active;
+                size: root.synced ? 30px : 21px;
+                placed(y) => { root.target = y; }
+            }
+        }
+    }
+    if root.lines.length == 0: Text {
+        x: area.x; width: area.width; text: root.state-text; font-size: 19px; font-weight: 600; color: #ffffffc4; horizontal-alignment: center; wrap: word-wrap;
+    }
+    if root.lines.length > 0 && root.synced: HorizontalLayout {
+        x: root.width - self.width - 18px; y: 14px; height: 34px; width: self.preferred-width;
+        spacing: 6px;
+        Text { text: root.shift == 0 ? "Zamanlama" : (root.shift > 0 ? "+" : "") + root.shift / 1000 + " sn"; font-size: 12px; color: #ffffffb0; vertical-alignment: center; }
+        Button { height: 32px; main: false; text: "Geciktir"; clicked => { Ctl.nudge(-250); } }
+        Button { height: 32px; main: false; text: "Öne al"; clicked => { Ctl.nudge(250); } }
+    }
+}
+
+component TileCard inherits Rectangle {
+    in property <Tile> tile;
+    width: 152px; height: 206px;
+    accessible-role: button; accessible-label: root.tile.name; accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; clicked => { Ctl.open-list(root.tile); } }
+    Rectangle {
+        y: t.has-hover ? 0px : 5px; height: 152px; border-radius: root.tile.kind == 1 ? 76px : 16px; background: #ffffff14;
+        animate y { duration: 160ms; easing: ease-out; }
+        Icon { source: @image-url("icons/wave.svg"); colorize: #ffffff50; width: 40px; height: 40px; }
+        Image { width: 152px; height: 152px; source: Art.get(root.tile.cover, root.tile.kind == 1 ? -152 : 152, Art.tick); }
+    }
+    Text { x: 2px; y: 164px; width: root.width - 4px; horizontal-alignment: root.tile.kind == 1 ? center : left; text: root.tile.name; font-size: 14px; font-weight: 600; color: t.has-hover ? Theme.accent : Theme.text; overflow: elide; }
+    Text { x: 2px; y: 184px; width: root.width - 4px; horizontal-alignment: root.tile.kind == 1 ? center : left; text: root.tile.count; font-size: 12px; color: Theme.soft; overflow: elide; }
+}
+
+component TileGrid inherits ScrollView {
+    in property <[Tile]> tiles;
+    property <int> cols: max(1, floor((root.width + 6px) / 170px));
+    property <float> shown: 0;
+    init => { root.shown = 1; }
+    animate shown { duration: 420ms; easing: ease-out; }
+    VerticalLayout { alignment: start; padding-right: 12px; Rectangle {
+        height: ceil(root.tiles.length / root.cols) * 222px;
+        for t[i] in root.tiles: TileCard {
+            x: mod(i, root.cols) * 170px;
+            y: floor(i / root.cols) * 222px + (1 - root.shown) * (30px + mod(i, root.cols) * 14px);
+            opacity: root.shown;
+            tile: t;
+        }
+    } }
+}
+
+component ArtistView inherits Rectangle {
+    in property <string> name;
+    in property <string> cover;
+    in property <bool> followed;
+    in property <[Track]> tracks;
+    in property <[Tile]> albums;
+    in property <string> current;
+    in property <color> tone;
+    in property <bool> loading;
+    property <bool> fresh: true;
+    Timer { interval: 900ms; running: root.fresh && root.tracks.length > 0; triggered => { root.fresh = false; } }
+    property <float> shown: 0;
+    init => { root.shown = 1; }
+    animate shown { duration: 480ms; easing: ease-out; }
+    border-radius: 20px;
+    background: @linear-gradient(180deg, root.tone.with-alpha(70%) 0%, #140f1a96 52%, #140f1a96 100%);
+    ScrollView {
+        x: 8px; y: 8px; width: parent.width - 14px; height: parent.height - 16px;
+        VerticalLayout {
+            padding: 16px; spacing: 12px; alignment: start;
+            Rectangle {
+                height: 176px;
+                Rectangle {
+                    x: (1 - root.shown) * -60px; width: 164px; height: 164px; border-radius: 82px; background: #ffffff1a; opacity: root.shown;
+                    Icon { source: @image-url("icons/wave.svg"); colorize: #ffffff50; width: 48px; height: 48px; }
+                    Image { width: 164px; height: 164px; source: Art.get(root.cover, -164, Art.tick); }
+                }
+                Text { x: 190px; y: 26px; text: "Sanatçı"; font-size: 14px; font-weight: 600; color: #ffffffb8; }
+                Text { x: 190px; y: 44px; width: parent.width - 200px; text: root.name; font-size: 46px; font-weight: 700; color: Theme.text; overflow: elide; }
+                HorizontalLayout {
+                    x: 190px; y: 112px; height: 44px; width: self.preferred-width; spacing: 12px;
+                    Rectangle {
+                        width: 44px; border-radius: 22px; background: ht.has-hover ? Theme.accent.brighter(14%) : Theme.accent;
+                        accessible-role: button; accessible-label: "Şarkılarını çal"; accessible-action-default => { Ctl.play(0); }
+                        ht := TouchArea { mouse-cursor: pointer; clicked => { Ctl.play(0); } }
+                        Icon { source: @image-url("icons/play.svg"); width: 24px; height: 24px; colorize: Theme.on-accent; }
+                    }
+                    VerticalLayout { alignment: center; Button { height: 38px; main: false; text: root.followed ? "Takip ediliyor" : "Takip et"; clicked => { Ctl.follow(); } } }
+                }
+            }
+            if root.tracks.length > 0: Heading { text: "Öne çıkan şarkılar"; }
+            for t[i] in root.tracks: TrackRow { track: t; no: i + 1; fresh: root.fresh; on: t.uri == root.current; play => { Ctl.play(i); } }
+            if root.tracks.length == 0: Text { height: 60px; text: root.loading ? "Yükleniyor…" : "Bu sanatçının şarkıları bulunamadı."; font-size: 15px; color: Theme.soft; vertical-alignment: center; }
+            if root.albums.length > 0: Heading { text: "Albümler ve single'lar"; }
+            if root.albums.length > 0: ag := Rectangle {
+                property <int> cols: max(1, floor((self.width + 18px) / 170px));
+                height: ceil(root.albums.length / self.cols) * 222px;
+                for t[i] in root.albums: TileCard { x: mod(i, ag.cols) * 170px; y: floor(i / ag.cols) * 222px; tile: t; }
+            }
+        }
+    }
+}
+
+component SceneMenu inherits Rectangle {
+    in property <[string]> names;
+    in property <string> current;
+    in-out property <bool> open;
+    property <float> shown: 0;
+    init => { root.shown = 1; }
+    animate shown { duration: 240ms; easing: ease-out-back; }
+    background: #00000073;
+    TouchArea { clicked => { root.open = false; } }
+    Rectangle {
+        width: 520px; height: 330px; border-radius: 20px; background: #231c2c; border-width: 1px; border-color: #ffffff24;
+        y: (parent.height - self.height) / 2 + (1 - root.shown) * 40px; opacity: min(1, root.shown);
+        TouchArea { }
+        Text { x: 24px; y: 20px; text: "Bu listenin Aura sahnesi"; font-size: 20px; font-weight: 700; color: Theme.text; }
+        for n[i] in root.names: Rectangle {
+            x: 20px + mod(i, 3) * 162px; y: 66px + floor(i / 3) * 60px; width: 154px; height: 50px; border-radius: 14px;
+            background: n == root.current ? Theme.accent : st.has-hover ? #ffffff2e : #ffffff14;
+            animate background { duration: 140ms; }
+            accessible-role: button; accessible-label: n; accessible-action-default => { Ctl.pick-scene(i); }
+            st := TouchArea { mouse-cursor: pointer; clicked => { Ctl.pick-scene(i); } }
+            Text { text: n; font-size: 14px; font-weight: 600; color: n == root.current ? Theme.on-accent : Theme.text; }
+        }
+    }
+}
+
+component Toggle inherits Rectangle {
+    in property <string> text;
+    in property <string> note;
+    in property <bool> on;
+    callback changed-to(bool);
+    height: 52px;
+    accessible-role: switch; accessible-label: root.text; accessible-checked: root.on; accessible-action-default => { root.changed-to(!root.on); }
+    TouchArea { mouse-cursor: pointer; clicked => { root.changed-to(!root.on); } }
+    Rectangle {
+        x: 0; width: 48px; height: 28px; border-radius: 14px; background: root.on ? Theme.accent : #ffffff2e;
+        animate background { duration: 180ms; }
+        Rectangle { x: root.on ? 23px : 3px; width: 22px; height: 22px; border-radius: 11px; background: root.on ? Theme.on-accent : Theme.text; animate x { duration: 240ms; easing: ease-out-back; } }
+    }
+    Text { x: 64px; y: 6px; width: root.width - 70px; text: root.text; font-size: 15px; font-weight: 600; color: Theme.text; overflow: elide; }
+    Text { x: 64px; y: 28px; width: root.width - 70px; text: root.note; font-size: 13px; color: Theme.soft; overflow: elide; }
+}
+
+component Hero inherits Rectangle {
+    in property <Tab> tab;
+    in property <string> name;
+    in property <string> note;
+    in property <string> cover;
+    in property <bool> small;
+    in property <bool> ready;
+    callback play();
+    callback mix();
+    in property <string> scene;
+    in property <string> sort;
+    in-out property <string> filter;
+    height: root.small ? 70px : 176px;
+    animate height { duration: 240ms; easing: ease-out; }
+    clip: true;
+    art := Rectangle {
+        property <length> s: root.small ? 48px : 144px;
+        x: 4px; width: self.s; height: self.s;
+        animate s { duration: 240ms; easing: ease-out; }
+        border-radius: 14px;
+        background: root.cover != "" ? transparent
+            : root.tab == Tab.liked ? @linear-gradient(140deg, #ff8f7a 0%, #b0568f 55%, #4a3a86 100%)
+            : root.tab == Tab.recent ? @linear-gradient(140deg, #7fd0c4 0%, #3f7fa6 55%, #3a2f6b 100%)
+            : @linear-gradient(140deg, #ffb27d 0%, #8a5a7d 100%);
+        if root.cover == "": Icon {
+            width: art.s * 0.42; height: self.width;
+            source: root.tab == Tab.liked ? @image-url("icons/heartf.svg") : root.tab == Tab.recent ? @image-url("icons/clock.svg") : @image-url("icons/wave.svg");
+            colorize: #ffffff;
+        }
+        if root.cover != "" && !root.small: Image { width: 144px; height: 144px; source: Art.get(root.cover, 144, Art.tick); }
+        if root.cover != "" && root.small: Image { width: 48px; height: 48px; source: Art.get(root.cover, 48, Art.tick); }
+    }
+    Text {
+        x: art.x + art.width + 22px; y: root.small ? (root.height - self.height) / 2 : 30px;
+        width: root.width - self.x - (root.small ? 130px : 20px);
+        text: root.name; font-size: root.small ? 24px : 44px; font-weight: 700; color: Theme.text; overflow: elide;
+    }
+    if !root.small: Text { x: art.x + art.width + 24px; y: 90px; text: root.note; font-size: 14px; color: #ffffffb8; }
+    HorizontalLayout {
+        x: root.small ? root.width - self.width - 6px : art.x + art.width + 22px;
+        y: root.small ? (root.height - 44px) / 2 : 116px;
+        width: self.preferred-width; height: 44px;
+        spacing: 10px;
+        visible: root.ready || root.filter != "";
+        Rectangle {
+            width: 44px; border-radius: 22px; background: ht.has-hover ? Theme.accent.brighter(14%) : Theme.accent;
+            accessible-role: button; accessible-label: "Hepsini çal"; accessible-action-default => { root.play(); }
+            ht := TouchArea { mouse-cursor: pointer; clicked => { root.play(); } }
+            Icon { source: @image-url("icons/play.svg"); width: 24px; height: 24px; colorize: Theme.on-accent; }
+        }
+        VerticalLayout { alignment: center; IconButton { label: "Karışık başlat"; icon: @image-url("icons/shuffle.svg"); glyph: 22px; clicked => { root.mix(); } } }
+        if !root.small && root.tab == Tab.list: VerticalLayout { alignment: center; Button { height: 36px; main: false; text: "Aura: " + root.scene; clicked => { Ctl.pick-scene(-1); } } }
+    }
+    if !root.small && root.tab != Tab.recent: HorizontalLayout {
+        x: root.width - self.width - 6px; y: 118px; width: root.width > 760px ? 330px : 118px; height: 40px;
+        spacing: 8px;
+        if root.width > 760px: Field { height: 40px; glass: true; hint: "Listede ara"; text <=> root.filter; edited(t) => { Ctl.filter(t); } }
+        Button { height: 40px; main: false; text: root.sort; clicked => { Ctl.sort(); } }
+    }
+}
+
+component WindowButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <bool> danger;
+    callback clicked <=> t.clicked;
+    width: 44px; height: 34px; border-radius: 10px;
+    background: t.has-hover ? (root.danger ? #e5484d : #ffffff24) : transparent;
+    animate background { duration: 120ms; }
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-action-default => { t.clicked(); }
+    t := TouchArea { }
+    Icon { source: root.icon; width: 20px; height: 20px; colorize: Theme.text; }
+}
+
+// Boş yerleri pencereyi sürükler; ölçüler src/chrome.rs ile aynı olmalı
+component TitleBar inherits Rectangle {
+    in-out property <string> query;
+    in property <int> focus-tick;
+    in property <bool> home;
+    in property <bool> can-back;
+    in property <bool> grown;
+    height: 48px;
+    Icon { x: 18px; source: @image-url("icons/wave.svg"); width: 25px; height: 25px; colorize: Theme.accent; }
+    Text { x: 50px; text: "Lodos"; font-size: 20px; font-weight: 700; color: Theme.text; }
+    IconButton { x: 123px; label: "Geri"; icon: @image-url("icons/back.svg"); tint: root.can-back ? Theme.text : #ffffff40; clicked => { Ctl.back(); } }
+    Rectangle {
+        width: 510px; height: 40px;
+        Rectangle {
+            x: 0; width: 40px; height: 40px; border-radius: 20px; background: hm.has-hover ? #ffffff30 : #ffffff1a;
+            animate background { duration: 140ms; }
+            accessible-role: button; accessible-label: "Ana sayfa"; accessible-action-default => { Ctl.open-tab(Tab.home); }
+            hm := TouchArea { mouse-cursor: pointer; clicked => { Ctl.open-tab(Tab.home); } }
+            Icon { source: @image-url("icons/home.svg"); colorize: root.home ? Theme.accent : Theme.text; }
+        }
+        f := Field {
+            property <int> want: root.focus-tick;
+            changed want => { self.grab(); }
+            x: 50px; width: 460px; height: 40px; border-radius: 20px;
+            glass: true; hint: "Şarkı, sanatçı ya da albüm ara";
+            text <=> root.query;
+            edited(t) => { Ctl.search(t); }
+            accepted(t) => { Ctl.search(t); }
+        }
+    }
+    WindowButton { x: root.width - 146px; label: "Küçült"; icon: @image-url("icons/min.svg"); clicked => { Ctl.minimize(); } }
+    WindowButton { x: root.width - 98px; label: root.grown ? "Önceki boyut" : "Büyüt"; icon: root.grown ? @image-url("icons/restore.svg") : @image-url("icons/max.svg"); clicked => { Ctl.maximize(); } }
+    WindowButton { x: root.width - 50px; label: "Kapat"; danger: true; icon: @image-url("icons/close.svg"); clicked => { Ctl.close(); } }
+}
+
+component NowPanel inherits Rectangle {
+    in property <string> uri;
+    in property <string> title;
+    in property <string> artist;
+    in property <string> album;
+    in property <image> cover;
+    in property <bool> liked;
+    in property <[LyricLine]> lines;
+    in property <int> active;
+    in property <bool> synced;
+    in property <string> state-text;
+    in property <[Track]> queue;
+    in property <color> tone;
+    border-radius: Theme.comic ? 0px : 20px;
+    background: Theme.glass;
+    clip: true;
+    if Theme.comic: Image { width: 100%; height: 100%; source: Art.sheet(5, root.width, root.height); }
+    ScrollView {
+        width: 340px; height: parent.height;
+        VerticalLayout {
+            padding: 16px;
+            spacing: 14px;
+            alignment: start;
+            Rectangle {
+                height: 308px; border-radius: 16px; background: #ffffff14;
+                Icon { source: @image-url("icons/wave.svg"); width: 64px; height: 64px; colorize: #ffffff40; }
+                Image { width: 308px; height: 308px; source: root.cover; }
+                IconButton { x: parent.width - 46px; y: 8px; background: #0000008c; label: "Paneli kapat"; icon: @image-url("icons/close.svg"); clicked => { Ctl.panel(false); } }
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                VerticalLayout {
+                    horizontal-stretch: 1; spacing: 3px;
+                    Text { text: root.uri == "" ? "Bir şey çalmıyor" : root.title; font-size: 23px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
+                    Text { text: root.artist; font-family: Theme.comic ? "Bangers" : "DM Sans"; font-size: 15px; color: #ffffffc4; overflow: elide; }
+                    if root.album != "": Text { text: root.album; font-family: Theme.comic ? "Bangers" : "DM Sans"; font-size: 13px; color: Theme.soft; overflow: elide; }
+                }
+                VerticalLayout { alignment: start; IconButton { label: "Beğen"; icon: root.liked ? @image-url("icons/heartf.svg") : @image-url("icons/heart.svg"); tint: root.liked ? Theme.accent : Theme.text; glyph: 23px; clicked => { Ctl.like(); } } }
+            }
+            HorizontalLayout {
+                spacing: 8px; alignment: start;
+                Button { height: 36px; main: false; text: "Listeye ekle"; clicked => { Ctl.menu({ uri: root.uri, title: root.title, artist: root.artist }, root.absolute-position.x - 20px, root.absolute-position.y + 330px); } }
+                Button { height: 36px; main: false; text: "Şarkı kartı"; clicked => { Ctl.card(); } }
+            }
+            lc := Rectangle {
+                height: 214px; border-radius: 16px; clip: true;
+                background: @linear-gradient(160deg, root.tone.brighter(30%) 0%, root.tone 100%);
+                TouchArea { mouse-cursor: pointer; clicked => { Ctl.open-tab(Tab.lyrics); } }
+                Text { x: 18px; y: 14px; text: "Sözler"; font-size: 13px; font-weight: 600; color: #ffffffc4; }
+                if !root.synced: Text { x: 18px; y: 44px; width: parent.width - 36px; text: root.lines.length > 0 ? "Sözlerin tamamını görmek için dokun" : root.state-text; font-size: 17px; font-weight: 600; color: Theme.text; wrap: word-wrap; }
+                if root.synced: Rectangle {
+                    y: 40px; height: 174px; clip: true;
+                    for l[i] in root.lines: row := Rectangle {
+                        property <int> d: i - root.active;
+                        x: 18px; width: parent.width - 36px; height: 58px;
+                        y: row.d < 0 ? -62px : row.d > 3 ? 190px : row.d * 58px;
+                        animate y { duration: 460ms; easing: cubic-bezier(0.2, 0.8, 0.2, 1); }
+                        if row.d >= -1 && row.d <= 3: Text {
+                            width: parent.width; height: 58px; vertical-alignment: center; wrap: word-wrap; overflow: elide;
+                            text: l.text; font-size: 19px; font-weight: 700;
+                            color: row.d == 0 ? #ffffff : #ffffff70;
+                            animate color { duration: 300ms; }
+                        }
+                    }
+                }
+            }
+            if root.queue.length > 0: Heading { text: "Sırada"; }
+            for q[i] in root.queue: Rectangle {
+                height: 54px; border-radius: 12px; background: qt.has-hover ? #ffffff18 : transparent;
+                qt := TouchArea { mouse-cursor: pointer; clicked => { Ctl.play-queue(i); } }
+                Rectangle {
+                    x: 4px; width: 42px; height: 42px; border-radius: 8px; background: #ffffff14;
+                    Image { width: 42px; height: 42px; source: Art.get(q.cover, 42, Art.tick); }
+                }
+                Text { x: 58px; y: 8px; width: parent.width - 66px; text: q.title; font-size: 14px; font-weight: 600; color: Theme.text; overflow: elide; }
+                Text { x: 58px; y: 28px; width: parent.width - 66px; text: q.artist; font-size: 12px; color: Theme.soft; overflow: elide; }
+            }
+        }
+    }
+}
+
+component MenuItem inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    callback clicked <=> t.clicked;
+    height: 40px; border-radius: 10px;
+    background: t.has-hover ? #ffffff1f : transparent;
+    accessible-role: button; accessible-label: root.text; accessible-action-default => { t.clicked(); }
+    t := TouchArea { mouse-cursor: pointer; }
+    Icon { x: 11px; width: 18px; height: 18px; source: root.icon; colorize: Theme.soft; }
+    Text { x: 40px; width: root.width - 50px; text: root.text; font-size: 14px; font-weight: 500; color: Theme.text; overflow: elide; }
+}
+
+component SongMenu inherits Rectangle {
+    in property <Track> track;
+    in property <length> px;
+    in property <length> py;
+    in property <[Tile]> tiles;
+    in property <bool> removable;
+    in property <bool> need-login;
+    in-out property <bool> open;
+    callback relogin();
+    property <int> page: 0;
+    property <float> shown: 0;
+    init => { root.shown = 1; }
+    animate shown { duration: 190ms; easing: ease-out-back; }
+    TouchArea { clicked => { root.open = false; } }
+    box := Rectangle {
+        width: 268px;
+        height: root.page == 0 ? 165px + (root.track.album-id != "" && root.track.meta != "" ? 41px : 0px) + (root.removable ? 41px : 0px) : 372px;
+        animate height { duration: 220ms; easing: ease-out; }
+        x: clamp(root.px, 8px, root.width - self.width - 8px);
+        y: clamp(root.py, 8px, root.height - self.height - 8px) + (1 - root.shown) * 16px;
+        opacity: root.shown;
+        border-radius: 16px; background: #231c2c; border-width: 1px; border-color: #ffffff24;
+        clip: true;
+        TouchArea { }
+        if root.page == 0: VerticalLayout {
+            padding: 8px; spacing: 1px; alignment: start;
+            Text { height: 18px; text: "   " + root.track.title; font-size: 12px; color: Theme.soft; overflow: elide; }
+            MenuItem { text: "Sıraya ekle"; icon: @image-url("icons/queue.svg"); clicked => { Ctl.queue(root.track.uri); root.open = false; } }
+            MenuItem { text: "Listeye ekle"; icon: @image-url("icons/list.svg"); clicked => { root.page = 1; } }
+            if root.track.artist-id != "": MenuItem { text: "Sanatçıya git: " + root.track.artist-name; icon: @image-url("icons/search.svg"); clicked => { Ctl.open-list({ id: root.track.artist-id, name: root.track.artist-name, kind: 1 }); root.open = false; } }
+            if root.track.artist-id == "": MenuItem { text: "Sanatçıyı ara"; icon: @image-url("icons/search.svg"); clicked => { Ctl.find(root.track.artist); root.open = false; } }
+            if root.track.album-id != "" && root.track.meta != "": MenuItem { text: "Albüme git"; icon: @image-url("icons/wave.svg"); clicked => { Ctl.open-list({ id: root.track.album-id, uri: "spotify:album:" + root.track.album-id, name: root.track.meta, cover: root.track.cover, kind: 2 }); root.open = false; } }
+            if root.removable: MenuItem { text: "Bu listeden çıkar"; icon: @image-url("icons/close.svg"); clicked => { Ctl.remove(root.track.uri); root.open = false; } }
+        }
+        if root.page == 1: VerticalLayout {
+            padding: 10px; spacing: 8px;
+            if root.need-login: Text { text: "Spotify, listelerini düzenlemek için bir kez daha izin istiyor."; font-size: 13px; color: Theme.text; wrap: word-wrap; }
+            if root.need-login: HorizontalLayout { alignment: start; Button { height: 36px; text: "Tekrar giriş yap"; clicked => { root.relogin(); root.open = false; } } }
+            nf := Field { height: 40px; hint: "Yeni liste adı, sonra Enter"; accepted(t) => { if (t != "") { Ctl.new-list(t, root.track.uri); root.open = false; } } }
+            ListView {
+                vertical-stretch: 1;
+                for t in root.tiles: Rectangle {
+                    height: t.own ? 44px : 0px;
+                    visible: t.own;
+                    MenuItem { height: 42px; text: t.name; icon: @image-url("icons/wave.svg"); clicked => { Ctl.add-to(t.id, root.track.uri); root.open = false; } }
+                }
+            }
+        }
+    }
+}
+
+// ---- Poyraz: Fırtına Sayısı (tek bir listeye saklanmış tema) ----
+
+component Lettering inherits Rectangle {
+    in property <string> text;
+    in property <length> size: 50px;
+    in property <int> tick;
+    in property <bool> glitch;
+    in property <color> ink: #faeed4;
+    property <length> slip: root.size < 30px ? (root.glitch ? 3px : 1.5px) : root.glitch ? 7px + mod(root.tick * 5, 4) * 2px : 3px;
+    clip: true;
+    // Baskısı kaymış harfler; glitch anında satır dilimleri ayrı ayrı kayar
+    for i in 5: Rectangle {
+        property <length> go: root.glitch ? (mod(root.tick * 7 + i * 13, 9) - 4) * root.size / 8 : 0px;
+        x: 0; y: i * root.height / 5; width: root.width; height: root.height / 5;
+        clip: true;
+        Text { x: 6px + parent.go - root.slip; y: -parent.y; width: root.width - 16px; height: root.height; vertical-alignment: center; text: root.text; font-family: "Bangers"; font-size: root.size; color: #ff5e4d; wrap: word-wrap; overflow: elide; }
+        Text { x: 6px + parent.go + root.slip; y: -parent.y; width: root.width - 16px; height: root.height; vertical-alignment: center; text: root.text; font-family: "Bangers"; font-size: root.size; color: #17c2b8; wrap: word-wrap; overflow: elide; }
+        Text { x: 6px + parent.go; y: -parent.y; width: root.width - 16px; height: root.height; vertical-alignment: center; text: root.text; font-family: "Bangers"; font-size: root.size; color: root.ink; wrap: word-wrap; overflow: elide; }
+    }
+}
+
+component ComicRow inherits Rectangle {
+    in property <Track> track;
+    in property <int> no;
+    in property <bool> on;
+    in property <bool> fresh;
+    in property <int> tick;
+    callback play();
+    property <bool> over: t.has-hover || m.has-hover;
+    property <float> shown: 0;
+    property <length> side: mod(root.no, 2) == 0 ? 1px : -1px;
+    init => { root.shown = 1; }
+    animate shown { duration: root.fresh ? 460ms : 1ms; delay: root.fresh ? min(root.no, 12) * 55ms : 0ms; easing: ease-out-back; }
+    height: 68px;
+    accessible-role: list-item;
+    accessible-label: root.track.title + ", " + root.track.artist;
+    accessible-action-default => { root.play(); }
+    // Bütün satır tıklanır; şerit oynasa da ölü bölge kalmaz
+    t := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.play(); }
+        pointer-event(e) => {
+            if (e.kind == PointerEventKind.up && e.button == PointerEventButton.right) { Ctl.menu(root.track, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+        }
+    }
+    Rectangle {
+        x: (1 - root.shown) * root.width * (root.side / 1px) + (root.over ? 12px : mod(root.no * 5, 3) * 3px);
+        y: root.over ? 0px : 3px;
+        width: root.width - 22px; height: 62px;
+        animate y { duration: 150ms; easing: ease-out-back; }
+        Image { width: 100%; height: 100%; source: Art.sheet(root.on ? 4 : mod(root.no, 4), parent.width, parent.height); }
+        Text { x: 8px; y: 8px; width: 50px; height: 42px; horizontal-alignment: center; vertical-alignment: center; text: root.no; font-family: "Bangers"; font-size: root.over ? 32px : 27px; color: #ff5e4d; animate font-size { duration: 160ms; easing: ease-out-back; } }
+        Rectangle {
+            x: 62px; y: 7px; width: 44px; height: 44px; background: #111028;
+            Image { x: 2px; y: 2px; width: 40px; height: 40px; source: Art.get(root.track.cover, 40, Art.tick); }
+        }
+        // Üstüne gelince baskı kayar
+        for n in 2: Text { visible: root.over; x: 118px + (n == 0 ? -1px : 1px) * (2 + mod(root.tick, 3)); y: 6px; width: parent.width - (root.width > 560px ? 270px : 178px); text: root.track.title; font-family: "Bangers"; font-size: 23px; color: n == 0 ? #ff5e4d : #17a89f; overflow: elide; }
+        Text { x: 118px; y: 6px; width: parent.width - (root.width > 560px ? 270px : 178px); text: root.track.title; font-family: "Bangers"; font-size: 23px; color: #111028; overflow: elide; }
+        Text { x: 118px; y: 33px; width: parent.width - (root.width > 560px ? 270px : 178px); text: root.track.artist; font-family: "DM Sans"; font-size: 13px; font-weight: 600; color: #111028b8; overflow: elide; }
+        if root.on && root.width > 560px: Text { x: parent.width - 200px; y: 12px + (mod(root.tick, 4) < 2 ? 0px : -3px); width: 92px; height: 34px; horizontal-alignment: center; vertical-alignment: center; text: "ÇALIYOR!"; font-family: "Bangers"; font-size: 21px; color: #d8352a; }
+        m := TouchArea {
+            x: parent.width - 108px; y: 11px; width: 38px; height: 38px;
+            mouse-cursor: pointer;
+            clicked => { Ctl.menu(root.track, self.absolute-position.x, self.absolute-position.y + 40px); }
+            accessible-role: button;
+            accessible-label: "Şarkı seçenekleri";
+            Icon { visible: root.over; source: @image-url("icons/more.svg"); colorize: #111028; }
+        }
+        Text { x: parent.width - 72px; y: 8px; width: 50px; height: 42px; horizontal-alignment: right; vertical-alignment: center; text: root.track.time; font-family: "Bangers"; font-size: 19px; color: #111028; }
+    }
+}
+
+component ComicButton inherits Rectangle {
+    in property <string> text;
+    callback clicked <=> t.clicked;
+    width: l.preferred-width + 40px; height: 44px;
+    accessible-role: button; accessible-label: root.text; accessible-action-default => { t.clicked(); }
+    Image { y: t.pressed ? 3px : t.has-hover ? -2px : 0px; width: 100%; height: 100%; source: Art.sheet(t.has-hover ? 4 : 1, root.width, root.height); }
+    l := Text { y: (t.pressed ? 1px : t.has-hover ? -4px : -2px); height: 42px; vertical-alignment: center; text: root.text; font-family: "Lodos Firtina"; font-size: 19px; color: #111028; }
+    t := TouchArea { mouse-cursor: pointer; }
+}
+
+component ComicList inherits Rectangle {
+    in property <[Track]> tracks;
+    in property <string> current;
+    in property <string> name;
+    in property <string> note;
+    in property <string> cover;
+    in property <string> sort;
+    in property <string> scene;
+    in property <string> talk;
+    in property <bool> loading;
+    in property <string> empty-text;
+    in-out property <string> filter;
+    property <int> tick;
+    property <bool> fresh: true;
+    property <bool> glitch: mod(root.tick, 34) < 4;
+    property <bool> tight: list.content-y < -90px || (root.tight-was && list.content-y < -8px);
+    property <bool> tight-was;
+    changed tight => { root.tight-was = root.tight; }
+    // Saniyede sekiz duruş: hem çizgi film havası verir hem işlemciyi yormaz
+    Timer { interval: 125ms; running: true; triggered => { root.tick = mod(root.tick + 1, 10000); } }
+    Timer { interval: 1500ms; running: root.fresh && root.tracks.length > 0; triggered => { root.fresh = false; } }
+    clip: true;
+
+    for i in 22: Rectangle {
+        property <int> k: mod(root.tick * (3 + mod(i, 3)) + i * 11, 40);
+        x: mod(i * 173, 100) / 100 * root.width - self.k * 3px; y: self.k / 40 * (root.height + 60px) - 50px;
+        width: 2px; height: 22px + mod(i, 4) * 9px; background: #a8e4d880;
+    }
+    // Uzak şimşek: seyrek ve yumuşak
+    Rectangle { width: 100%; height: 100%; background: #fff3cf; visible: mod(root.tick, 71) < 2; opacity: mod(root.tick, 71) == 0 ? 0.20 : 0.08; }
+
+    head := Rectangle {
+        // Dar pencerede kapak gizlenir, yazılar sola yaslanır
+        property <length> left: root.width > 620px ? 0px : -192px;
+        property <bool> small: root.tight && root.tracks.length > 8;
+        x: 0; y: 0; width: 100%; height: self.small ? 78px : 206px;
+        animate height { duration: 240ms; easing: ease-out; }
+        clip: true;
+        art := Rectangle {
+            visible: !head.small && head.left == 0px;
+            x: 12px; y: 12px + (mod(root.tick, 16) < 8 ? 0px : 2px); width: 172px; height: 172px; background: #111028;
+            if root.cover == "": Image { width: 172px; height: 172px; source: Art.sheet(5, 172px, 172px); }
+            if root.cover == "": Icon { x: 40px; y: 40px; source: @image-url("icons/wave.svg"); width: 92px; height: 92px; colorize: #ffc145; }
+            for i in root.cover == "" ? 0 : 6: Rectangle {
+                x: 4px; y: 4px + i * 164px / 6; width: 164px; height: 164px / 6 + 1px; clip: true;
+                Image { x: root.glitch ? (mod(root.tick * 11 + i * 7, 9) - 4) * 5px : 0px; y: -i * 164px / 6; width: 164px; height: 164px; source: Art.get(root.cover, 164, Art.tick); }
+            }
+        }
+        if !head.small: Rectangle {
+            x: 206px + head.left; y: 14px; width: 250px; height: 34px;
+            Image { width: 100%; height: 100%; source: Art.sheet(8, parent.width, parent.height); }
+            Text { y: -2px; height: 32px; vertical-alignment: center; text: "POYRAZ: FIRTINA SAYISI"; font-family: "Bangers"; font-size: 19px; color: #111028; }
+        }
+        // Yazının altındaki koyu şerit: ışığın üstünde de okunsun
+        Rectangle { x: plate.x - 4px; y: plate.y - 2px; width: plate.width + 8px; height: head.small ? 62px : 84px; background: #111028e6; border-width: 2px; border-color: #faeed4; }
+        plate := Lettering {
+            x: head.small ? 10px : 206px + head.left; y: head.small ? 8px : 50px;
+            width: root.width - self.x - (head.small ? 190px : root.width > 860px ? 330px : 20px); height: 58px;
+            text: root.name; size: head.small ? (root.name.character-count > 26 ? 21px : 34px) : root.name.character-count > 44 ? 23px : root.name.character-count > 22 ? 28px : 42px; tick: root.tick; glitch: root.glitch;
+        }
+        if !head.small: Text { x: 213px + head.left; y: 108px; text: root.note; font-family: "Lodos Firtina"; font-size: 17px; color: #ffc145; }
+        Rectangle {
+            x: head.small ? root.width - 172px : 204px + head.left; y: head.small ? 8px : 136px; width: self.height; height: pt.has-hover ? 66px : 60px;
+            animate height { duration: 200ms; easing: ease-out-back; }
+            accessible-role: button; accessible-label: "Hepsini çal"; accessible-action-default => { Ctl.play(0); }
+            Image { width: 100%; height: 100%; source: Art.sheet(6, 66px, 66px); image-fit: fill; }
+            Icon { x: parent.width / 2 - 14px; y: parent.height / 2 - 14px; source: @image-url("icons/play.svg"); width: 24px; height: 24px; colorize: #111028; }
+            pt := TouchArea { mouse-cursor: pointer; clicked => { Ctl.play(0); } }
+        }
+        if !head.small: ComicButton { x: 278px + head.left; y: 144px; text: "KARIŞIK"; clicked => { Ctl.mix(); } }
+        if !head.small: ComicButton { x: 392px + head.left; y: 144px; text: root.sort; clicked => { Ctl.sort(); } }
+        if !head.small && root.width > 800px: Field {
+            x: 540px; y: 145px; width: min(230px, root.width - 560px); height: 40px; border-radius: 4px; background: #111028d0; border-width: 2px; border-color: #faeed4;
+            hint: "Listede ara"; glass: true; text <=> root.filter; edited(t) => { Ctl.filter(t); }
+        }
+        // Poyraz havada asılı kanat çırpar, tıklayınca konuşur
+        if !head.small && root.width > 860px: Rectangle {
+            x: root.width - 320px; y: 0; width: 320px; height: 140px;
+            Image {
+                x: 176px; y: 26px + (mod(root.tick, 8) < 4 ? mod(root.tick, 4) * 3px : 12px - mod(root.tick, 4) * 3px); width: 138px; height: 92px;
+                source: mod(root.tick, 4) == 0 ? @image-url("poyraz/a.png") : mod(root.tick, 4) == 2 ? @image-url("poyraz/c.png") : @image-url("poyraz/b.png");
+            }
+            Image { x: 0; y: 10px; width: 184px; height: 76px; source: Art.sheet(7, 184px, 76px); }
+            Text { x: 10px; y: 12px; width: 140px; height: 66px; horizontal-alignment: center; vertical-alignment: center; wrap: word-wrap; text: root.talk; font-family: "Lodos Firtina"; font-size: 17px; color: #111028; }
+            TouchArea { mouse-cursor: pointer; clicked => { Ctl.chat(); } }
+        }
+    }
+    list := ListView {
+        x: 6px; y: head.height + 4px; width: root.width - 8px; height: root.height - head.height - 6px;
+        changed content-y => { self.check(); }
+        changed content-height => { self.check(); }
+        function check() {
+            if (root.tracks.length > 0 && self.content-y + self.content-height - self.visible-height < 500px) { Ctl.more(); }
+        }
+        for t[i] in root.tracks: ComicRow { track: t; no: i + 1; on: t.uri == root.current; fresh: root.fresh; tick: root.tick; play => { Ctl.play(i); } }
+    }
+    if root.tracks.length == 0: Rectangle {
+        y: 260px; width: 380px; height: 90px;
+        Image { width: 100%; height: 100%; source: Art.sheet(1, parent.width, parent.height); }
+        Text { width: 340px; horizontal-alignment: center; wrap: word-wrap; text: root.loading ? "MÜREKKEP KURUYOR…" : root.empty-text; font-family: "Lodos Firtina"; font-size: 24px; color: #111028; }
+    }
+}
+
+// Ses efekti: şarkı değişince patlayıp söner
+component Sfx inherits Rectangle {
+    in property <string> text;
+    property <float> t: 0;
+    init => { root.t = 1; }
+    animate t { duration: 1000ms; easing: linear; }
+    property <float> pop: root.t < 0.22 ? root.t / 0.22 * 1.18 : root.t < 0.32 ? 1.18 - (root.t - 0.22) * 1.8 : 1;
+    opacity: root.t > 0.78 ? (1 - root.t) / 0.22 : 1;
+    width: 330px; height: 220px;
+    Image { width: 330px * max(root.pop, 0.05); height: 220px * max(root.pop, 0.05); source: Art.sheet(6, 330px, 220px); image-fit: fill; }
+    Text { text: root.text; font-family: "Bangers"; font-size: 62px * max(root.pop, 0.05); color: #ff5e4d; x: (root.width - self.width) / 2 + 4px; y: (root.height - self.height) / 2 + 4px; }
+    Text { text: root.text; font-family: "Bangers"; font-size: 62px * max(root.pop, 0.05); color: #111028; }
+}
+
+// Temaya giriş ve çıkış: renkli kâğıtlar sayfayı kapatır, altında tema değişir
+component PageTurn inherits Rectangle {
+    in property <bool> entering;
+    property <float> t: 0;
+    init => { root.t = 1; }
+    animate t { duration: 1000ms; easing: linear; }
+    clip: true;
+    for i in 6: Rectangle {
+        property <float> k: clamp(root.t * 1.35 - i * 0.07, 0, 1);
+        property <float> in-k: min(1, self.k / 0.30);
+        property <float> out-k: max(0, (self.k - 0.70) / 0.30);
+        property <float> dir: mod(i, 2) == 0 ? 1 : -1;
+        x: root.width * 1.05 * self.dir * (self.out-k * self.out-k - (1 - self.in-k) * (1 - self.in-k));
+        y: floor(i * root.height / 6 / 1px) * 1px - 2px; width: root.width; height: root.height / 6 + 5px;
+        background: i == 0 ? #ffc145 : i == 1 ? #ff5e4d : i == 2 ? #faeed4 : i == 3 ? #17a89f : i == 4 ? #1b1e4a : #ffc145;
+        border-width: 4px; border-color: #111028;
+    }
+    if root.t > 0.22 && root.t < 0.74: Lettering {
+        width: min(root.width, 760px); height: 130px; size: root.entering ? 86px : 64px;
+        text: root.entering ? "FIRTINA SAYISI!" : "DEVAMI SONRAKİ SAYIDA…"; ink: #111028; tick: floor(root.t * 30); glitch: root.t < 0.40;
+    }
+}
+
+// Poyraz: Lodos'un fırtına martısı. Kâğıt sahnesi seçili listeye girince ekrandan süzülür.
+component Gull inherits Rectangle {
+    property <float> t: 0;
+    init => { root.t = 1; }
+    animate t { duration: 2300ms; easing: linear; }
+    clip: true;
+    pure function px(k: float) -> length { (root.width + 700px) * k - 330px }
+    pure function py(k: float) -> length { root.height * (0.36 - 0.10 * k) + root.height * 0.17 * sin(k * 620deg) }
+    for i in 46: Rectangle {
+        property <float> k: root.t - 0.030 - i * 0.0062;
+        property <length> s: (i < 6 ? 8px + i * 3px : 27px - i * 0.46px) * (0.8 + 0.2 * mod(i, 3));
+        x: root.px(self.k) + 92px; y: root.py(self.k) + 118px + 9px * sin(i * 74deg) - self.s / 2;
+        width: self.s; height: self.s; border-radius: self.s / 2;
+        opacity: (1 - i / 48) * 0.95;
+        background: mod(i, 3) == 0 ? #14b8a6 : mod(i, 3) == 1 ? #ffb547 : #f56b57;
+    }
+    Image {
+        x: root.px(root.t); y: root.py(root.t); width: 270px; height: 180px;
+        image-rendering: smooth;
+        property <int> f: mod(floor(root.t * 34), 4);
+        source: self.f == 0 ? @image-url("poyraz/a.png") : self.f == 2 ? @image-url("poyraz/c.png") : @image-url("poyraz/b.png");
+    }
+}
+
+component AuraView inherits Rectangle {
+    in property <image> frame;
+    in property <string> title;
+    in property <bool> playing;
+    in property <bool> gentle;
+    in property <string> scene;
+    in-out property <bool> awake: true;
+    in property <bool> leaving;
+    in property <bool> auto;
+    property <bool> open;
+    init => { root.open = true; }
+    nap := Timer { interval: 2.6s; running: root.awake; triggered => { root.awake = false; } }
+    fs := FocusScope {
+        init => { self.focus(); }
+        key-pressed(e) => {
+            if (e.text == Key.Escape) { Ctl.aura(false); return accept; }
+            if (e.text == " ") { Ctl.toggle(); return accept; }
+            if (e.text == Key.RightArrow) { Ctl.skip(5000); return accept; }
+            if (e.text == Key.LeftArrow) { Ctl.skip(-5000); return accept; }
+            if (e.text == "s" || e.text == "S") { Ctl.scene(); return accept; }
+            return reject;
+        }
+    }
+    // Geçiş: görüntü dikey şeritler hâlinde bir yukarıdan bir aşağıdan kapanır
+    for i in 10: strip := Rectangle {
+        property <bool> up: mod(i, 2) == 0;
+        property <float> k: root.open && !root.leaving ? 1 : 0;
+        animate k { duration: 430ms; delay: abs(i - 4.5) * 58ms; easing: cubic-bezier(0.7, 0, 0.2, 1); }
+        x: floor(i * root.width / 10 / 1px) * 1px; width: floor((i + 1) * root.width / 10 / 1px) * 1px - self.x;
+        height: root.height * self.k;
+        y: strip.up ? 0px : root.height - self.height;
+        clip: true;
+        background: #0b0810;
+        Image { x: -strip.x; y: -strip.y; width: root.width; height: root.height; source: root.frame; image-fit: fill; }
+        Rectangle { visible: strip.k > 0.01 && strip.k < 0.99; y: strip.up ? parent.height - 5px : 0px; height: 5px; background: Theme.accent; }
+    }
+    ta := TouchArea {
+        mouse-cursor: root.awake ? MouseCursor.default : MouseCursor.none;
+        moved => { root.awake = true; }
+        changed mouse-x => { root.awake = true; }
+        double-clicked => { Ctl.aura(false); }
+    }
+    if root.awake: Rectangle {
+        y: root.height - 78px; width: bar.preferred-width; height: 54px; border-radius: 27px; background: #000000a8;
+        bar := HorizontalLayout {
+            padding-left: 10px; padding-right: 10px; spacing: 10px;
+            VerticalLayout { alignment: center; IconButton { label: root.playing ? "Duraklat" : "Çal"; icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg"); glyph: 24px; clicked => { Ctl.toggle(); } } }
+            Text { text: root.auto ? "Nakarat · " + root.title : root.title; font-size: 15px; font-weight: 600; color: Theme.text; vertical-alignment: center; max-width: 340px; overflow: elide; }
+            VerticalLayout { alignment: center; Button { height: 36px; main: false; text: "Sahne: " + root.scene; clicked => { Ctl.scene(); } } }
+            VerticalLayout { alignment: center; Button { height: 36px; main: false; text: root.gentle ? "Parlama: az" : "Parlama: tam"; clicked => { Ctl.gentle(!root.gentle); } } }
+            VerticalLayout { alignment: center; IconButton { label: "Aura Mode'dan çık (Esc)"; icon: @image-url("icons/close.svg"); clicked => { Ctl.aura(false); } } }
+        }
+    }
+}
+
+component Step inherits HorizontalLayout {
+    in property <string> no;
+    in property <string> title;
+    in property <string> body;
+    spacing: 16px;
+    VerticalLayout {
+        alignment: start;
+        Rectangle {
+            width: 30px; height: 30px; border-radius: 15px; background: Theme.line;
+            Text { text: root.no; font-size: 14px; font-weight: 700; color: Theme.accent; }
+        }
+    }
+    VerticalLayout {
+        horizontal-stretch: 1;
+        alignment: start;
+        spacing: 10px;
+        VerticalLayout {
+            spacing: 4px;
+            Text { text: root.title; font-size: 17px; font-weight: 600; color: Theme.text; wrap: word-wrap; }
+            Text { text: root.body; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+        }
+        @children
+    }
+}
+
+component Welcome inherits Rectangle {
+    in property <bool> waiting;
+    in-out property <string> client-id;
+    ScrollView {
+        VerticalLayout {
+            alignment: center;
+            padding: 40px;
+            HorizontalLayout {
+                alignment: center;
+                VerticalLayout {
+                    width: 560px;
+                    spacing: 26px;
+                    alignment: center;
+                    Text { text: "Lodos'u Spotify'ına bağla"; font-size: 34px; font-weight: 700; color: Theme.text; wrap: word-wrap; }
+                    Step {
+                        no: "1";
+                        title: "Kendi Spotify uygulama kaydını aç";
+                        body: "Geliştirici panelinde Create app de. Web API kutusunu işaretle ve Redirect URI yerine aşağıdaki adresi yapıştır.";
+                        HorizontalLayout {
+                            spacing: 10px; alignment: start;
+                            Button { text: "Paneli aç"; clicked => { Ctl.link("https://developer.spotify.com/dashboard/create"); } }
+                            Button { main: false; text: "http://127.0.0.1:8888/callback · kopyala"; clicked => { Ctl.copy-redirect(); } }
+                        }
+                    }
+                    Step {
+                        no: "2";
+                        title: "Client ID'yi buraya yapıştır";
+                        body: "Oluşturduğun uygulamanın ayarlar sayfasında yazar. Client secret gerekmez, onu kimseyle paylaşma.";
+                        Field { hint: "Client ID (32 karakter)"; text <=> root.client-id; accepted(t) => { Ctl.login(t); } }
+                    }
+                    Step {
+                        no: "3";
+                        title: "Giriş yap";
+                        body: root.waiting ? "Tarayıcıda açılan sayfada izin ver. Bu pencere kendiliğinden devam eder." : "Şifreni Lodos görmez, giriş Spotify'ın kendi sayfasında olur.";
+                        HorizontalLayout {
+                            alignment: start;
+                            Button { text: root.waiting ? "Tarayıcıyı tekrar aç" : "Spotify ile giriş yap"; clicked => { Ctl.login(root.client-id); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+component Settings inherits ScrollView {
+    in property <bool> chorus;
+    in property <bool> tray;
+    in property <string> user;
+    in property <Engine> engine;
+    in property <bool> busy;
+    VerticalLayout {
+        padding-right: 20px;
+        padding-top: 8px;
+        padding-bottom: 24px;
+        spacing: 28px;
+        alignment: start;
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "Ses motoru"; font-size: 20px; font-weight: 700; color: Theme.text; }
+            Text {
+                text: root.engine == Engine.ready ? "Hazır. Şarkılar doğrudan bu bilgisayarda çalıyor, Spotify uygulamasının açık olması gerekmiyor."
+                    : root.engine == Engine.starting ? "Motor başlatılıyor…"
+                    : root.engine == Engine.needs-pairing ? "Son adım: eşleştirme."
+                    : root.engine == Engine.expired ? "Motorun süresi doldu. Spotify her sürümü 90 gün açık tutuyor, yenisini indir."
+                    : root.engine == Engine.failed ? "Motor açılamadı. Tekrar başlat, olmazsa motoru yeniden indir."
+                    : "Lodos'un kendi başına ses çalması için Spotify'ın küçük resmi oynatıcısı Soloist gerekiyor. Kurmazsan Lodos, açık olan telefonunu ya da Spotify uygulamanı kumanda eder.";
+                font-size: 14px; color: Theme.soft; wrap: word-wrap;
+            }
+        }
+        if root.engine == Engine.missing || root.engine == Engine.expired: Step {
+            no: "1"; title: root.engine == Engine.expired ? "Yeni sürümü indir" : "Motoru indir";
+            body: "Spotify'ın sunucusundan iner. İndirerek Spotify'ın kullanım koşullarını kabul etmiş olursun.";
+            HorizontalLayout { alignment: start; Button { enabled: !root.busy; text: root.busy ? "İndiriliyor…" : "İndir"; clicked => { Ctl.install-engine(); } } }
+        }
+        if root.engine == Engine.needs-key: Step {
+            no: "2"; title: "Soloist anahtarını yapıştır";
+            body: "Sayfada Generate'e bas ve çıkan anahtarı aşağıya yapıştır. Premium hesap ister.";
+            HorizontalLayout { alignment: start; Button { main: false; text: "Anahtar sayfasını aç"; clicked => { Ctl.link("https://developer.spotify.com/dashboard/soloist"); } } }
+        }
+        if root.engine == Engine.needs-key: HorizontalLayout {
+            padding-left: 46px;
+            spacing: 10px;
+            key := Field { hint: "Soloist API anahtarı"; secret: true; accepted(t) => { Ctl.save-key(t); } }
+            Button { text: "Kaydet"; clicked => { Ctl.save-key(key.text); } }
+        }
+        if root.engine == Engine.needs-pairing: Step {
+            no: "3"; title: "Bir kez eşleştir";
+            body: "Aynı Wi-Fi'daki telefonunda ya da bu bilgisayarda Spotify'ı aç, bir şarkı çal, cihaz simgesine basıp Lodos'u seç. Windows ağ izni sorarsa izin ver. Bunu bir daha yapman gerekmez.";
+        }
+        if root.engine == Engine.failed || root.engine == Engine.needs-pairing: HorizontalLayout {
+            alignment: start; spacing: 10px; padding-left: 46px;
+            Button { main: false; text: "Motoru yeniden başlat"; clicked => { Ctl.start-engine(); } }
+            Button { main: false; enabled: !root.busy; text: root.busy ? "İndiriliyor…" : "Yeniden indir"; clicked => { Ctl.install-engine(); } }
+        }
+        VerticalLayout {
+            spacing: 6px;
+            Text { text: "Davranış"; font-size: 20px; font-weight: 700; color: Theme.text; }
+            Toggle { text: "Nakaratta Aura'ya geç"; note: "Nakarat başlayınca pencere Aura'ya döner, bitince geri gelir"; on: root.chorus; changed-to(v) => { Ctl.set-chorus(v); } }
+            Toggle { text: "Kapatınca saatin yanında çalmaya devam et"; note: "Tamamen çıkmak için oradaki simgeye sağ tıkla"; on: root.tray; changed-to(v) => { Ctl.set-tray(v); } }
+        }
+        VerticalLayout {
+            spacing: 10px;
+            Text { text: "Hesap"; font-size: 20px; font-weight: 700; color: Theme.text; }
+            Text { text: root.user == "" ? "Bağlı" : root.user + " olarak bağlısın"; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+            HorizontalLayout { alignment: start; Button { main: false; text: "Çıkış yap"; clicked => { Ctl.logout(); } } }
+        }
+        VerticalLayout {
+            spacing: 10px;
+            Text { text: "Hakkında"; font-size: 20px; font-weight: 700; color: Theme.text; }
+            Text { text: "Lodos 0.6 kişisel kullanım içindir ve Spotify'ın ürünü değildir. Şarkı bilgileri ve kapaklar Spotify'dan, sözler gönüllülerin yazdığı LRCLIB arşivinden gelir. Aura Mode bilgisayarının çaldığı sesi yalnızca vuruşu bulmak için ölçer, kaydetmez."; font-size: 14px; color: Theme.soft; wrap: word-wrap; }
+            HorizontalLayout { alignment: start; AboutSlint { width: 120px; height: 74px; } }
+        }
+    }
+}
+
+component TrackList inherits ListView {
+    in property <[Track]> tracks;
+    in property <string> current;
+    in property <bool> fresh;
+    out property <bool> tight;
+    changed content-y => {
+        // Küçülme ve büyüme eşikleri ayrı: başlık titremesin
+        if (self.content-y < -90px) { root.tight = true; }
+        if (self.content-y > -8px) { root.tight = false; }
+        root.check();
+    }
+    changed content-height => { root.check(); }
+    function check() {
+        if (root.tracks.length > 0 && root.content-y + root.content-height - root.visible-height < 500px) { Ctl.more(); }
+    }
+    for t[i] in root.tracks: TrackRow { track: t; no: i + 1; fresh: root.fresh; on: t.uri == root.current; play => { Ctl.play(i); } }
+}
+
+component Body inherits Rectangle {
+    in property <Tab> tab;
+    in property <[Track]> tracks;
+    in property <string> current;
+    in property <string> name;
+    in property <string> note;
+    in property <string> cover;
+    in property <color> tone;
+    in property <bool> loading;
+    in property <string> empty-text;
+    in property <string> query;
+    in property <string> scene;
+    in property <string> sort;
+    in property <int> kind;
+    in property <[Tile]> artists;
+    in property <[Tile]> albums;
+    in property <[Tile]> lists;
+    in-out property <string> filter;
+    property <bool> searching: root.tab == Tab.search && root.query != "";
+    property <bool> found: root.artists.length + root.albums.length + root.lists.length > 0;
+    property <bool> fresh: true;
+    Timer { interval: 900ms; running: root.fresh && root.tracks.length > 0; triggered => { root.fresh = false; } }
+    property <float> shown: 0;
+    init => { root.shown = 1; }
+    animate shown { duration: 300ms; easing: ease-out; }
+    border-radius: 20px;
+    clip: false;
+    background: @linear-gradient(180deg, root.tone.with-alpha(70%) 0%, #140f1a96 46%, #140f1a96 100%);
+    VerticalLayout {
+        y: (1 - root.shown) * 22px;
+        height: root.height;
+        padding: 18px;
+        padding-bottom: 8px;
+        spacing: 10px;
+        if root.tab == Tab.search: Text {
+            height: 46px; vertical-alignment: center;
+            text: root.query == "" ? "Ne dinlemek istersin?" : "“" + root.query + "” için bulunanlar";
+            font-size: 27px; font-weight: 700; color: Theme.text; overflow: elide;
+        }
+        if root.searching: HorizontalLayout {
+            height: 32px; spacing: 8px; alignment: start;
+            for n[i] in ["Tümü", "Şarkılar", "Sanatçılar", "Albümler", "Listeler"]: Chip { text: n; on: root.kind == i; clicked => { Ctl.found(i); } }
+        }
+        if root.searching && root.kind == 0 && root.found && !list.tight: ar := Rectangle {
+            height: 116px;
+            for a[i] in root.artists: Rectangle {
+                x: i * 104px; width: 92px; height: 116px;
+                visible: self.x + 92px <= ar.width;
+                at := TouchArea { mouse-cursor: pointer; clicked => { Ctl.open-list(a); } }
+                Rectangle {
+                    y: at.has-hover ? 0px : 4px; width: 80px; height: 80px; border-radius: 40px; background: #ffffff1a;
+                    animate y { duration: 160ms; easing: ease-out; }
+                    Icon { source: @image-url("icons/wave.svg"); colorize: #ffffff50; }
+                    Image { width: 80px; height: 80px; source: Art.get(a.cover, -80, Art.tick); }
+                }
+                Text { y: 90px; width: 92px; horizontal-alignment: center; text: a.name; font-size: 12px; font-weight: 600; color: at.has-hover ? Theme.accent : Theme.text; overflow: elide; }
+            }
+        }
+        if root.searching && root.kind == 0 && root.found && !list.tight: qr := Rectangle {
+            property <int> n: qr.width > 900px ? 4 : 3;
+            property <length> w: (self.width - (self.n - 1) * 10px) / self.n;
+            height: 60px;
+            for t[i] in root.lists: QuickTile { visible: i < qr.n / 2; x: i * (qr.w + 10px); width: qr.w; height: 60px; tile: t; }
+            for t[i] in root.albums: QuickTile { visible: i < floor(qr.n / 2); x: (i + ceil(qr.n / 2)) * (qr.w + 10px); width: qr.w; height: 60px; tile: t; }
+        }
+        if root.tab == Tab.list || root.tab == Tab.liked || root.tab == Tab.recent: Hero {
+            tab: root.tab; name: root.name; note: root.note; cover: root.cover;
+            small: list.tight && root.tracks.length > 12; ready: root.tracks.length > 0;
+            scene: root.scene; sort: root.sort; filter <=> root.filter;
+            play => { Ctl.play(0); }
+            mix => { Ctl.mix(); }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            list := TrackList { visible: !root.searching || root.kind < 2; width: 100%; height: 100%; tracks: root.tracks; current: root.current; fresh: root.fresh; }
+            if root.searching && root.kind >= 2: TileGrid {
+                width: 100%; height: 100%;
+                tiles: root.kind == 2 ? root.artists : root.kind == 3 ? root.albums : root.lists;
+            }
+            if root.tracks.length == 0 && !(root.searching && root.kind >= 2): Empty { width: 100%; height: 100%; busy: root.loading; text: root.empty-text; }
+        }
+    }
+}
+
+export component App inherits Window {
+    title: root.now-uri == "" ? "Lodos" : root.now-title + " · " + root.now-artist;
+    icon: @image-url("icons/lodos.png");
+    preferred-width: 1240px;
+    preferred-height: 800px;
+    min-width: 1000px;
+    min-height: 640px;
+    background: root.aura-full ? #000000 : Theme.bg;
+    default-font-family: root.comic ? "Lodos Firtina" : "DM Sans";
+
+    in-out property <bool> logged-in;
+    in-out property <bool> waiting;
+    in-out property <Tab> tab: Tab.home;
+    in-out property <string> client-id;
+    in-out property <string> query;
+    in-out property <string> list-id;
+    in property <string> hero-name;
+    in property <string> hero-note;
+    in property <string> hero-cover;
+    in property <[Track]> tracks;
+    in property <[Tile]> tiles;
+    in property <bool> tiles-loading;
+    in property <string> tiles-error;
+    in property <bool> loading;
+    in property <string> empty-text;
+    in property <string> user;
+    in property <Engine> engine;
+    in property <bool> engine-busy;
+    in property <string> toast;
+
+    in property <bool> flip;
+    in property <int> focus-tick;
+    in property <bool> can-back;
+    in property <bool> grown;
+    in property <string> scene-name: "Otomatik";
+    in property <string> list-scene: "Otomatik";
+    in property <string> sort-name: "Liste sırası";
+    in-out property <string> filter;
+    in property <bool> panel-open;
+    in property <[Track]> queue;
+    in property <string> now-album;
+    in-out property <bool> menu-open;
+    in property <Track> menu-track;
+    in property <length> menu-x;
+    in property <length> menu-y;
+    in property <bool> menu-removable;
+    in property <bool> need-login;
+    in property <bool> gull;
+    in property <bool> comic;
+    in property <image> comic-back;
+    in property <string> talk;
+    in property <string> sfx;
+    in property <bool> turning;
+    in property <bool> turning-in;
+    in property <[Tile]> artists;
+    in property <bool> artists-locked;
+    in property <[Tile]> found-artists;
+    in property <[Tile]> found-albums;
+    in property <[Tile]> found-lists;
+    in property <int> search-kind;
+    in property <bool> artist-follow;
+    in property <[Tile]> artist-albums;
+    in-out property <bool> scene-menu;
+    in property <[string]> scene-names;
+    in property <bool> chorus-on: true;
+    in property <bool> tray-on: true;
+    in property <bool> aura-full;
+    in property <bool> aura-leaving;
+    in property <bool> aura-auto;
+    in property <string> hello;
+    in property <[Tile]> home-quick;
+    in property <[Track]> home-recent;
+    in property <[Track]> home-top;
+    in property <[Tile]> home-artists;
+    in property <bool> home-locked;
+    in property <image> back-a;
+    in property <image> back-b;
+    in property <bool> back-flip;
+
+    in property <[LyricLine]> lyrics;
+    in property <int> lyric-active: -1;
+    in property <bool> lyric-synced;
+    in property <string> lyric-state;
+    in property <int> lyric-shift;
+
+    in property <bool> aura;
+    in property <image> aura-frame;
+    in property <bool> gentle;
+
+    in property <string> now-uri;
+    in property <string> now-title;
+    in property <string> now-artist;
+    in property <string> now-cover-url;
+    in property <image> now-cover;
+    in property <bool> playing;
+    in property <bool> liked;
+    in property <bool> shuffle;
+    in property <int> repeat;
+    in property <float> progress;
+    in property <float> duration;
+    in property <float> volume;
+    in property <string> device;
+    in property <image> wave-moving;
+    in property <image> wave-calm;
+    in property <color> tone: #3a2942;
+    property <color> shade: root.tone;
+    animate shade { duration: 700ms; easing: ease-out; }
+
+    if !root.logged-in: Welcome { waiting: root.waiting; client-id <=> root.client-id; }
+
+    // Bulanık kapak: şarkı değişince iki katman birbirine geçer
+    if root.logged-in && !root.aura-full: Rectangle {
+        width: 100%; height: 100%;
+        Image { width: 100%; height: 100%; image-fit: fill; source: root.back-a; }
+        Image {
+            width: 100%; height: 100%; image-fit: fill; source: root.back-b;
+            opacity: root.back-flip ? 1 : 0;
+            animate opacity { duration: 700ms; }
+        }
+        if root.comic: Image { width: 100%; height: 100%; image-fit: fill; source: root.comic-back; }
+    }
+
+    if root.logged-in: main := FocusScope {
+        visible: !root.aura-full;
+        property <bool> back: !root.aura;
+        changed back => { if (self.back) { self.focus(); } }
+        key-pressed(e) => {
+            if (e.text == " ") { Ctl.toggle(); return accept; }
+            if (e.modifiers.control && e.text == Key.RightArrow) { Ctl.next(); return accept; }
+            if (e.modifiers.control && e.text == Key.LeftArrow) { Ctl.prev(); return accept; }
+            if (e.modifiers.control && e.text == "f") { Ctl.open-tab(Tab.search); return accept; }
+            if (e.text == Key.F11 || (e.modifiers.control && e.text == "e")) { Ctl.aura(true); return accept; }
+            return reject;
+        }
+        init => { self.focus(); }
+
+        property <bool> listing: root.tab != Tab.artist && root.tab != Tab.settings && root.tab != Tab.lyrics && root.tab != Tab.home;
+        VerticalLayout {
+            padding: 10px;
+            padding-top: 4px;
+            spacing: 8px;
+            TitleBar {
+                query <=> root.query; focus-tick: root.focus-tick; home: root.tab == Tab.home; can-back: root.can-back; grown: root.grown;
+            }
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 10px;
+                Library { tab: root.tab; tiles: root.tiles; list-id: root.list-id; loading: root.tiles-loading; error: root.tiles-error; artists: root.artists; locked: root.artists-locked; relogin => { Ctl.login(root.client-id); } }
+                Rectangle {
+                    horizontal-stretch: 1;
+                    if root.tab == Tab.home: HomeView {
+                        width: 100%; height: 100%;
+                        hello: root.hello; quick: root.home-quick; recent: root.home-recent; top: root.home-top; artists: root.home-artists;
+                        locked: root.home-locked; current: root.now-uri; tone: root.shade;
+                        relogin => { Ctl.login(root.client-id); }
+                    }
+                    // İki kopya arasında geçilir: her yeni sayfa giriş animasyonuyla gelir
+                    if main.listing && !root.comic && root.flip: Body {
+                        width: 100%; height: 100%;
+                        tab: root.tab; tracks: root.tracks; current: root.now-uri; tone: root.shade;
+                        name: root.hero-name; note: root.hero-note; cover: root.hero-cover;
+                        loading: root.loading; empty-text: root.empty-text; query: root.query;
+                        scene: root.list-scene; sort: root.sort-name; filter <=> root.filter;
+                        kind: root.search-kind; artists: root.found-artists; albums: root.found-albums; lists: root.found-lists;
+                    }
+                    if main.listing && !root.comic && !root.flip: Body {
+                        width: 100%; height: 100%;
+                        tab: root.tab; tracks: root.tracks; current: root.now-uri; tone: root.shade;
+                        name: root.hero-name; note: root.hero-note; cover: root.hero-cover;
+                        loading: root.loading; empty-text: root.empty-text; query: root.query;
+                        scene: root.list-scene; sort: root.sort-name; filter <=> root.filter;
+                        kind: root.search-kind; artists: root.found-artists; albums: root.found-albums; lists: root.found-lists;
+                    }
+                    if root.tab == Tab.artist && root.flip: ArtistView {
+                        width: 100%; height: 100%;
+                        name: root.hero-name; cover: root.hero-cover; followed: root.artist-follow; tracks: root.tracks; albums: root.artist-albums;
+                        current: root.now-uri; tone: root.shade; loading: root.loading;
+                    }
+                    if root.tab == Tab.artist && !root.flip: ArtistView {
+                        width: 100%; height: 100%;
+                        name: root.hero-name; cover: root.hero-cover; followed: root.artist-follow; tracks: root.tracks; albums: root.artist-albums;
+                        current: root.now-uri; tone: root.shade; loading: root.loading;
+                    }
+                    if root.tab == Tab.lyrics: LyricsView {
+                        width: 100%; height: 100%;
+                        lines: root.lyrics; active: root.lyric-active; synced: root.lyric-synced; state-text: root.lyric-state; shift: root.lyric-shift;
+                        cover: root.now-cover; title: root.now-title; artist: root.now-artist; has-song: root.now-uri != ""; tone: root.shade;
+                    }
+                    if root.tab == Tab.settings: Rectangle {
+                        width: 100%; height: 100%; border-radius: 20px; background: Theme.glass;
+                        Settings { x: 26px; y: 18px; width: parent.width - 36px; height: parent.height - 28px; user: root.user; engine: root.engine; busy: root.engine-busy; chorus: root.chorus-on; tray: root.tray-on; }
+                    }
+                    if main.listing && root.comic: ComicList {
+                        width: 100%; height: 100%;
+                        tracks: root.tracks; current: root.now-uri; name: root.hero-name; note: root.hero-note; cover: root.hero-cover;
+                        sort: root.sort-name; scene: root.list-scene; talk: root.talk; loading: root.loading; empty-text: root.empty-text; filter <=> root.filter;
+                    }
+                    if root.comic && root.sfx != "": Sfx { x: parent.width * 0.52; y: parent.height * 0.34; text: root.sfx; }
+                    if root.gull: Gull { width: 100%; height: 100%; }
+                }
+                side := Rectangle {
+                    property <length> w: root.panel-open ? 340px : 0px;
+                    animate w { duration: 340ms; easing: cubic-bezier(0.2, 0.9, 0.2, 1); }
+                    width: self.w;
+                    visible: self.w > 1px;
+                    if side.w > 1px: NowPanel {
+                        width: 100%; height: 100%;
+                        uri: root.now-uri; title: root.now-title; artist: root.now-artist; album: root.now-album; cover: root.now-cover; liked: root.liked;
+                        lines: root.lyrics; active: root.lyric-active; synced: root.lyric-synced; state-text: root.lyric-state; queue: root.queue; tone: root.shade;
+                    }
+                }
+            }
+            PlayerBar {
+                uri: root.now-uri; title: root.now-title; artist: root.now-artist; cover: root.now-cover-url;
+                playing: root.playing; liked: root.liked; shuffle: root.shuffle; repeat: root.repeat;
+                progress: root.progress; duration: root.duration; volume: root.volume;
+                wave-moving: root.wave-moving; wave-calm: root.wave-calm; tone: root.shade; lyrics-on: root.tab == Tab.lyrics; panel-on: root.panel-open;
+                lines: root.lyrics; active: root.lyric-active; synced: root.lyric-synced;
+                note: root.engine == Engine.ready || root.engine == Engine.starting ? ""
+                    : root.engine == Engine.needs-pairing ? "Ses motorunu eşleştir"
+                    : root.engine == Engine.expired ? "Ses motorunu yenile"
+                    : root.engine == Engine.failed ? "Ses motoru açılamadı"
+                    : "Ses motorunu kur";
+            }
+        }
+        if root.menu-open: SongMenu {
+            width: 100%; height: 100%;
+            track: root.menu-track; px: root.menu-x; py: root.menu-y; tiles: root.tiles; removable: root.menu-removable; need-login: root.need-login;
+            open <=> root.menu-open;
+            relogin => { Ctl.login(root.client-id); }
+        }
+    }
+
+    if root.turning: PageTurn { width: 100%; height: 100%; entering: root.turning-in; }
+
+    if root.scene-menu: SceneMenu { width: 100%; height: 100%; names: root.scene-names; current: root.list-scene; open <=> root.scene-menu; }
+
+    if !root.logged-in: Rectangle {
+        y: 0; height: 44px;
+        WindowButton { x: root.width - 146px; label: "Küçült"; icon: @image-url("icons/min.svg"); clicked => { Ctl.minimize(); } }
+        WindowButton { x: root.width - 98px; label: "Büyüt"; icon: root.grown ? @image-url("icons/restore.svg") : @image-url("icons/max.svg"); clicked => { Ctl.maximize(); } }
+        WindowButton { x: root.width - 50px; label: "Kapat"; danger: true; icon: @image-url("icons/close.svg"); clicked => { Ctl.close(); } }
+    }
+
+    if root.aura: AuraView { width: 100%; height: 100%; frame: root.aura-frame; title: root.now-title; playing: root.playing; gentle: root.gentle; scene: root.scene-name; leaving: root.aura-leaving; auto: root.aura-auto; awake: !root.aura-auto; }
+
+    if root.toast != "": Rectangle {
+        property <float> shown: 0;
+        init => { self.shown = 1; }
+        animate shown { duration: 320ms; easing: ease-out-back; }
+        opacity: min(1, self.shown);
+        y: root.height - self.height - 124px + (1 - self.shown) * 40px;
+        width: min(root.width - 60px, tt.preferred-width + 44px);
+        height: tt.preferred-height + 24px;
+        border-radius: 14px;
+        background: Theme.text;
+        tt := Text { width: min(root.width - 104px, self.preferred-width); text: root.toast; color: Theme.bg; font-size: 14px; font-weight: 600; horizontal-alignment: center; wrap: word-wrap; accessible-role: text; }
+    }
+}
+
+// Hep üstte duran küçük oynatıcı
+export component Mini inherits Window {
+    title: "Lodos mini";
+    icon: @image-url("icons/lodos.png");
+    no-frame: true;
+    always-on-top: true;
+    width: 380px;
+    height: 116px;
+    background: root.tone.darker(45%);
+    default-font-family: "DM Sans";
+    in property <string> title-text;
+    in property <string> artist;
+    in property <string> cover;
+    in property <string> line;
+    in property <string> next-line;
+    in property <bool> playing;
+    in property <float> progress;
+    in property <color> tone: #3a2942;
+    callback prev();
+    callback toggle();
+    callback next();
+    callback expand();
+    callback hide-me();
+    Rectangle { background: @linear-gradient(110deg, root.tone.brighter(35%) 0%, root.tone 45%, root.tone.darker(50%) 100%); }
+    Rectangle {
+        x: 12px; y: 12px; width: 88px; height: 88px; border-radius: 14px; background: #ffffff18;
+        Image { width: 88px; height: 88px; source: Art.get(root.cover, 88, Art.tick); }
+    }
+    Text { x: 114px; y: 11px; width: root.width - 196px; text: root.title-text == "" ? "Bir şey çalmıyor" : root.title-text; font-size: 14px; font-weight: 700; color: Theme.text; overflow: elide; }
+    Text { x: 114px; y: 36px; width: root.width - 128px; height: 34px; vertical-alignment: center; wrap: word-wrap; overflow: elide; text: root.line == "" ? root.artist : root.line; font-size: 14px; font-weight: 600; color: Theme.accent; }
+    Text { x: 114px; y: 82px; width: root.width - 296px; text: root.next-line; font-size: 11px; color: Theme.soft; overflow: elide; }
+    HorizontalLayout {
+        x: root.width - 134px; y: 72px; width: 126px; height: 38px; spacing: 4px;
+        IconButton { label: "Önceki"; icon: @image-url("icons/prev.svg"); glyph: 22px; clicked => { root.prev(); } }
+        IconButton { label: root.playing ? "Duraklat" : "Çal"; icon: root.playing ? @image-url("icons/pause.svg") : @image-url("icons/play.svg"); glyph: 25px; clicked => { root.toggle(); } }
+        IconButton { label: "Sonraki"; icon: @image-url("icons/next.svg"); glyph: 22px; clicked => { root.next(); } }
+    }
+    IconButton { x: root.width - 66px; y: 4px; width: 28px; height: 28px; label: "Lodos'u aç"; icon: @image-url("icons/max.svg"); glyph: 17px; clicked => { root.expand(); } }
+    IconButton { x: root.width - 34px; y: 4px; width: 28px; height: 28px; label: "Kapat"; icon: @image-url("icons/close.svg"); glyph: 17px; clicked => { root.hide-me(); } }
+    Rectangle { x: 0; y: root.height - 3px; height: 3px; width: root.width * root.progress; background: Theme.accent; }
+}
